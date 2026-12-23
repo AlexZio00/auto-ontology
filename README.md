@@ -4,6 +4,17 @@ All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 -->
 
+# Auto Ontology 한국어판 (비공식)
+
+[NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology)를 한국어 데이터베이스와 한국어 질문에 맞게 고친 비공식 파생판입니다.
+화면, 용어, 답변이 한국어로 나옵니다. NVIDIA가 만들거나 보증하지 않습니다.
+설치 방법, 달라진 점, 원본 업데이트 받는 방법은 **[README.ko.md](./README.ko.md)** 에 있습니다.
+
+This is an unofficial Korean edition of NVIDIA Auto Ontology, not affiliated with or endorsed by NVIDIA.
+The upstream README follows. The leaderboard results in it are NVIDIA's, for the original.
+
+---
+
 # Auto Ontology
 
 [![#1 on the BEAVER leaderboard](https://img.shields.io/badge/BEAVER_leaderboard-%231-76b900)](https://beaverbench.github.io/#leaderboard)
