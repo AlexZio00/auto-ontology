@@ -92,6 +92,7 @@ def test_directives_are_empty_in_english(english: None) -> None:
     assert ld.answer_language_directive() == ""
     assert ld.agent_language_directive() == ""
     assert ld.rewrite_language_directive() == ""
+    assert ld.prose_reply_directive() == ""
     assert ld.chart_language_directive() == ""
     assert ld.localized("en", "ko") == "en"
     tools = [{"function": {"name": "submit"}}]
@@ -136,6 +137,38 @@ def test_agent_prompt_and_tools(english: None, monkeypatch: pytest.MonkeyPatch) 
     assert "plain-English" in english_tools["submit"]
     assert "plain-English" not in korean_tools["submit"]
     assert "한국어" in korean_tools["submit"]
+
+
+def test_agent_directive_covers_shared_names_and_single_answers(korean: None) -> None:
+    text = ld.agent_language_directive()
+    assert "GROUP BY their key together with the name" in text
+    assert "LIMIT 1, with OFFSET" in text
+
+
+def test_a_prose_answer_is_told_to_submit(
+    english: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = FakeCatalog(SHOP_CATALOG)
+    monkeypatch.setattr(run_sql_module, "catalog_for", lambda *_: catalog)
+
+    def nudge() -> str:
+        ctx = show_shop_tables(ToolContext(connectors=[SQLiteConnector(SHOP_SCRIPT)]))
+        submit = call(
+            "submit", "1", sql="SELECT COUNT(*) FROM orders", response="4건입니다."
+        )
+        model = ScriptedModel(
+            [
+                AIMessage(content="주문은 4건입니다."),
+                AIMessage(content="", tool_calls=[submit]),
+            ]
+        )
+        result = loop.run_episode(model, ctx, "주문은 몇 건인가요?")
+        assert result.submission is not None
+        return [t["content"] for t in result.trajectory if t["role"] == "human"][-1]
+
+    english_nudge = nudge()
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    assert nudge() == english_nudge + ld.prose_reply_directive()
 
 
 def test_localizing_tools_leaves_the_shared_schema_alone(korean: None) -> None:

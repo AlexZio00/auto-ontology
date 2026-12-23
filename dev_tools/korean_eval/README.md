@@ -103,6 +103,23 @@ API 토큰 없이 FastAPI(3001)에 바로 물을 때는 서버와 같은 `AUTH_S
 행 수가 같고 정답의 모든 열이 예측 결과의 서로 다른 열과 값이 같으면 정답입니다.
 열 이름·순서·추가 열은 따지지 않고, 1,000 이상의 숫자는 정수로, 그보다 작은 숫자는 소수 둘째 자리로 맞춰 비교합니다.
 
+## 어려운 시험지
+
+실제 회사 DB는 컬럼 설명이 없는 경우가 많습니다. `korean_bare`는 같은 데이터에서 설명을 모두 지우고 테이블 4개를 `tb_banpum`, `tb_jikwon` 같은 로마자 이름으로 바꾼 DB입니다. 질문 53개(`questions_hard.py`)에는 줄임말, 오타, 구어체 금액, 이어 묻기, 데이터에 없는 것을 묻는 질문이 들어 있습니다.
+
+```bash
+psql -d postgres -c 'CREATE DATABASE korean_bare TEMPLATE korean_smb'
+psql -d korean_bare -f dev_tools/korean_eval/bare_variant.sql
+# CONNECTION_STRINGS를 korean_bare로 바꾸고 수집, 컴파일한 뒤
+export KOREAN_EVAL_PSQL="psql <korean_bare 연결 문자열>"
+python3 -I dev_tools/korean_eval/run_eval.py --hard gold
+python3 -I dev_tools/korean_eval/run_eval.py --hard ask --target-db korean_bare --jobs 6
+python3 -I dev_tools/korean_eval/run_eval.py --hard score
+```
+
+`dev` 25개는 엔진을 고칠 때 보는 질문이고, `test` 28개는 점수만 재는 질문입니다. `test`의 답을 보고 엔진을 고치면 점수를 믿을 수 없게 됩니다.
+이어 묻기는 대화를 저장하므로 사용자가 필요합니다. API 토큰을 쓰지 않으면 `frontend."user"`에 있는 id를 `KOREAN_EVAL_USER`로 넣으세요.
+
 ## 주의
 
 - 결과는 LLM과 임베딩 모델에 따라 달라집니다. 비교할 때는 모델을 고정하고, 같은 커밋에서 두세 번 돌려 편차를 확인하세요.

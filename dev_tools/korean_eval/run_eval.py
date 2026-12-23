@@ -41,7 +41,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -63,6 +65,16 @@ def _load(name: str):
 
 
 QUESTIONS: list[dict] = _load("questions").QUESTIONS
+# Follow-up questions are kept in a conversation, which belongs to a user that
+# exists in frontend."user". Not needed with AUTO_ONTOLOGY_API_TOKEN.
+HARD_USER = os.environ.get("KOREAN_EVAL_USER", "korean-eval")
+
+
+def _use_hard_set() -> None:
+    """Switch to ``questions_hard`` over ``korean_bare``, in its own build folder."""
+    global QUESTIONS, BUILD
+    QUESTIONS = _load("questions_hard").QUESTIONS
+    BUILD = HERE / "build" / "hard"
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +162,13 @@ def results_match(
 # ---------------------------------------------------------------------------
 
 
-def _api(path: str, *, body: dict | None = None, stream: bool = False):
+def _api(
+    path: str,
+    *,
+    body: dict | None = None,
+    stream: bool = False,
+    user: str | None = None,
+):
     """Call the app. With ``AUTO_ONTOLOGY_API_TOKEN`` through the web app (3000),
     without it straight to FastAPI (3001), which serves stateless chat without
     a user. FastAPI only answers the gateway, so that path needs the
@@ -167,6 +185,8 @@ def _api(path: str, *, body: dict | None = None, stream: bool = False):
         headers["x-auto-ontology-gateway-token"] = hmac.new(
             secret.encode(), b"auto-ontology-gateway-v1", hashlib.sha256
         ).hexdigest()
+        if user:
+            headers["x-auto-ontology-user-id"] = user
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
         base + path,
@@ -180,9 +200,13 @@ def _api(path: str, *, body: dict | None = None, stream: bool = False):
     return json.load(response)
 
 
-def ask_one(question: str, target_db: str | None) -> dict:
+def ask_one(
+    question: str, target_db: str | None, conversation: str | None = None
+) -> dict:
     """Run one question through ``/api/chat/completions`` and return the answer."""
     body: dict = {"question": question}
+    if conversation:
+        body["conversation_id"] = conversation
     if target_db:
         body["target_db"] = target_db
     result: dict = {
@@ -192,7 +216,12 @@ def ask_one(question: str, target_db: str | None) -> dict:
         "streamed_sql": None,
     }
     try:
-        with _api("/api/chat/completions", body=body, stream=True) as response:
+        with _api(
+            "/api/chat/completions",
+            body=body,
+            stream=True,
+            user=HARD_USER if conversation else None,
+        ) as response:
             for raw in response:
                 line = raw.decode("utf-8").strip()
                 if not line.startswith("data:"):
@@ -211,7 +240,10 @@ def ask_one(question: str, target_db: str | None) -> dict:
                     answer = event.get("answer") or {}
                     result["sql_code"] = answer.get("sql_code")
                     result["response"] = answer.get("response")
-                    break
+                    if not conversation:
+                        break
+                    # Read to the end: the next turn is refused while this one
+                    # is still being finished.
                 elif kind == "error":
                     result["error"] = event.get("message")
                     break
@@ -237,7 +269,7 @@ def _read(name: str) -> dict:
 
 
 def _write(name: str, data: dict) -> None:
-    BUILD.mkdir(exist_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
     (BUILD / name).write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -247,6 +279,8 @@ def cmd_gold(args: argparse.Namespace) -> None:
     gold = {}
     failed = 0
     for q in QUESTIONS:
+        if q.get("unanswerable"):
+            continue
         rows, err = run_sql(q["gold_sql"], args.psql, read_only=True)
         if rows is None:
             failed += 1
@@ -260,18 +294,46 @@ def cmd_gold(args: argparse.Namespace) -> None:
         sys.exit(f"{failed} gold query(ies) failed")
 
 
+def _ask_question(q: dict, target_db: str) -> dict:
+    if not q.get("before"):
+        return ask_one(q["question"], target_db)
+    conversation = str(uuid.uuid4())
+    ask_one(q["before"], target_db, conversation)
+    return ask_one(q["question"], target_db, conversation)
+
+
 def cmd_ask(args: argparse.Namespace) -> None:
     answers = {} if args.force else _read("answers.json")
-    for q in QUESTIONS:
-        if args.only and q["id"] not in args.only:
-            continue
-        if q["id"] in answers and not answers[q["id"]].get("error"):
-            continue
-        print(f"{q['id']} {q['question']}", flush=True)
-        answers[q["id"]] = ask_one(q["question"], args.target_db)
-        status = answers[q["id"]]["error"] or (answers[q["id"]]["sql_code"] or "")[:120]
-        print(f"    → {status}", flush=True)
-        _write("answers.json", answers)
+    todo = [
+        q
+        for q in QUESTIONS
+        if (not args.only or q["id"] in args.only)
+        and (q["id"] not in answers or answers[q["id"]].get("error"))
+    ]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        running = {pool.submit(_ask_question, q, args.target_db): q for q in todo}
+        for done in as_completed(running):
+            q = running[done]
+            answers[q["id"]] = done.result()
+            answer = answers[q["id"]]
+            status = answer["error"] or (answer["sql_code"] or "")[:120]
+            print(f"{q['id']} {q['question']}\n    → {status}", flush=True)
+            _write("answers.json", answers)
+
+
+def _matches_any(q: dict, gold: list[list], rows: list[list], psql: str) -> bool:
+    """Whether *rows* hold the gold result or that of an accepted other reading."""
+    options = {
+        "order_matters": q.get("order_matters", False),
+        "match_columns": q.get("match_columns"),
+    }
+    if results_match(gold, rows, **options):
+        return True
+    for sql in q.get("alt_sql", ()):
+        other, _ = run_sql(sql, psql, read_only=True)
+        if other is not None and results_match(other, rows, **options):
+            return True
+    return False
 
 
 def cmd_score(args: argparse.Namespace) -> None:
@@ -290,18 +352,18 @@ def cmd_score(args: argparse.Namespace) -> None:
         }
         if not answer:
             entry["reason"] = "not asked"
+        elif q.get("unanswerable"):
+            entry["correct"] = bool(answer.get("response")) and not answer["sql_code"]
+            if not entry["correct"]:
+                entry["reason"] = "answered what the data does not hold"
+            entry["sql"] = answer["sql_code"]
         elif not answer.get("sql_code"):
             entry["reason"] = f"no SQL ({answer.get('error') or 'no answer'})"
         else:
             rows, err = run_sql(answer["sql_code"], args.psql, read_only=True)
             if rows is None:
                 entry["reason"] = f"SQL error: {err[:200]}"
-            elif results_match(
-                gold[q["id"]],
-                rows,
-                order_matters=q.get("order_matters", False),
-                match_columns=q.get("match_columns"),
-            ):
+            elif _matches_any(q, gold[q["id"]], rows, args.psql):
                 entry["correct"] = True
             else:
                 entry["reason"] = f"wrong result: {rows[:3]}"
@@ -336,7 +398,7 @@ def cmd_score(args: argparse.Namespace) -> None:
         reason = (r.get("reason") or "").replace("|", "\\|").replace("\n", " ")
         lines.append(f"| {r['id']} | {mark} | {r['question']} | {reason} |")
     report = "\n".join(lines) + "\n"
-    BUILD.mkdir(exist_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
     (BUILD / "report.md").write_text(report, encoding="utf-8")
     _write("results.json", {"results": results})
     print(report)
@@ -389,16 +451,24 @@ def main() -> None:
     parser.add_argument(
         "--psql", default=os.environ.get("KOREAN_EVAL_PSQL", DEFAULT_PSQL)
     )
+    parser.add_argument(
+        "--hard",
+        action="store_true",
+        help="use questions_hard.py; point --psql at korean_bare",
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("gold").set_defaults(func=cmd_gold)
     ask = sub.add_parser("ask")
     ask.add_argument("--target-db", default="korean_smb")
     ask.add_argument("--only", nargs="*")
+    ask.add_argument("--jobs", type=int, default=1, help="questions asked at once")
     ask.add_argument("--force", action="store_true", help="re-ask every question")
     ask.set_defaults(func=cmd_ask)
     sub.add_parser("score").set_defaults(func=cmd_score)
     sub.add_parser("terms").set_defaults(func=cmd_terms)
     args = parser.parse_args()
+    if args.hard:
+        _use_hard_set()
     args.func(args)
 
 

@@ -59,7 +59,21 @@ Then filter on the exact stored value. Dates are often text or integers such as 
 samples show.
 
 Korean amounts count in 만 (10,000) and 억 (100,000,000): 3만원 is 30000, 1억 원 \
-is 100000000. 이상 and 이하 include the bound, 초과 and 미만 exclude it."""
+is 100000000. 이상 and 이하 include the bound, 초과 and 미만 exclude it.
+
+People and companies often share a name (동명이인, 같은 상호). When you total or \
+rank them, GROUP BY their key together with the name, and SELECT the name \
+without the key. This is the one case where the key belongs in GROUP BY.
+
+When the question asks for one item (제일 많은 …은?, 가장 높은 …은 어디?, 두 번째로 \
+많은 …은?), the final query returns that one row alone (LIMIT 1, with OFFSET for \
+an Nth place). Check the runners-up with run_sql, not in the final query."""
+
+_PROSE_REPLY_KO = """
+
+A reply without a tool call never reaches the user. If you already have the \
+answer, call submit now with the query that produced it in `sql` and your \
+Korean answer in `response`."""
 
 _REWRITE_LANGUAGE_KO = """
 
@@ -80,6 +94,11 @@ def agent_language_directive(today: date | None = None) -> str:
         return ""
     day = today or date.today()
     return _AGENT_KO.format(today=f"{day:%Y-%m-%d}") + _ANSWER_LANGUAGE_KO
+
+
+def prose_reply_directive() -> str:
+    """Added to the reminder sent when the agent answers without calling a tool."""
+    return _PROSE_REPLY_KO if is_korean() else ""
 
 
 def rewrite_language_directive() -> str:
@@ -119,5 +138,6 @@ __all__ = [
     "chart_language_directive",
     "localize_tools",
     "localized",
+    "prose_reply_directive",
     "rewrite_language_directive",
 ]

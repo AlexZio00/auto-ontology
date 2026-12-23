@@ -43,6 +43,7 @@ from auto_ontology.retrieval.conversation.outline import outline_listing
 from auto_ontology.retrieval.language_directives import (
     agent_language_directive,
     localize_tools,
+    prose_reply_directive,
 )
 from auto_ontology.retrieval.text_to_sql.agents.sql_execution import (
     QueryResponse,
@@ -919,6 +920,8 @@ def run_episode(
                 information_answers=ctx.information_answers,
                 conversation_answers=ctx.conversation_answers,
             )
+            if mode != EpisodeMode.PREDICT and config.submit_tool_enabled():
+                nudge += prose_reply_directive()
             messages.append(HumanMessage(content=nudge))
             trajectory.append({"role": "human", "content": nudge})
             continue
