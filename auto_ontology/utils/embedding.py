@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import math
 import re
 import threading
@@ -92,6 +93,24 @@ _ERROR_ATTR = "embed_error"
 _FATAL_ATTR = "embed_error_fatal"
 
 
+def _requested_dimensions() -> int | None:
+    """The vector size to ask the embedding endpoint for, or ``None``.
+
+    ``EMBED_DIMENSIONS`` (default 2048) is the width of the vector store. A
+    model that can shorten its vectors to it (Qwen3-Embedding,
+    text-embedding-3) has to be asked, and one that cannot may reject the
+    field, so it is sent only when ``EMBED_REQUEST_DIMENSIONS`` is on.
+    """
+    switch = os.environ.get("EMBED_REQUEST_DIMENSIONS", "").strip().lower()
+    if switch not in ("1", "true", "yes", "on"):
+        return None
+    raw = os.environ.get("EMBED_DIMENSIONS", "").strip() or "2048"
+    if not raw.isascii() or not raw.isdigit() or int(raw) == 0:
+        logger.warning("EMBED_DIMENSIONS=%r is not a positive integer", raw)
+        return None
+    return int(raw)
+
+
 @dataclass(frozen=True)
 class EmbedParams:
     """Where and how to embed. The key is kept out of ``repr`` and so out of logs."""
@@ -103,6 +122,10 @@ class EmbedParams:
     inference_batch_size: int = 32
     nim_http_max_concurrent: int = 32
     request_timeout_s: float = 600.0
+    # Output size to request from models that can shorten their vectors
+    # (OpenAI text-embedding-3, Qwen3-Embedding). None sends no ``dimensions``.
+    # Read from the environment so every construction site agrees.
+    dimensions: int | None = field(default_factory=lambda: _requested_dimensions())
 
 
 #: Metadata key recording which model produced a row's vector.
@@ -250,6 +273,7 @@ def embed_texts(
             },
             timeout=timeout or params.request_timeout_s,
             extra_headers=None if params.api_key else _NO_AUTH,
+            **({"dimensions": params.dimensions} if params.dimensions else {}),
         )
         returned = [item.index for item in response.data]
         if sorted(returned) != list(range(len(indices))):

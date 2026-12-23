@@ -17,7 +17,7 @@ from auto_ontology.infra import feature_flags
 from auto_ontology.retrieval.text_to_sql.connector_routing import (
     resolve_target_database_name,
 )
-from auto_ontology.retrieval.text_to_sql.node_labels import NODE_LABELS
+from auto_ontology.retrieval.text_to_sql.node_labels import node_label
 from auto_ontology.retrieval.text_to_sql.react.agent import STEP_NAME as REACT_STEP
 from auto_ontology.retrieval.text_to_sql.react.config import submit_tool_enabled
 from auto_ontology.retrieval.text_to_sql.react.prompts import custom_prompts_section
@@ -202,7 +202,7 @@ def _build_thoughts_summary(thoughts_log: list[dict]) -> str:
     recorded.
     """
     lines = [
-        f"- {NODE_LABELS.get(entry['node'], entry['node'])}: {entry['text']}"
+        f"- {node_label(entry['node'])}: {entry['text']}"
         for entry in thoughts_log
         if entry.get("text")
     ]

@@ -4,6 +4,8 @@
 
 """Prompt text shared outside the ReAct agent's own prompts."""
 
+from auto_ontology.retrieval.language_directives import rewrite_language_directive
+
 # Functions the LLM reaches for (Postgres / Snowflake / BigQuery / PostGIS
 # habits) that are absent from the stdlib SQLite build used at execution time.
 # Math builtins (sin/cos/acos/radians/sqrt/pi/pow/ln/log/exp/mod/…) ARE
@@ -219,7 +221,7 @@ Return:
 - For an independent question, set is_follow_up=false and copy the current
   question unchanged into standalone_question.
 
-Do not answer the question and do not generate SQL.
+Do not answer the question and do not generate SQL.{rewrite_language_directive()}
 
 COMPLETED CONVERSATION HISTORY:
 {conversation_history}

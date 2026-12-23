@@ -12,6 +12,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from auto_ontology.retrieval.language_directives import chart_language_directive
 from auto_ontology.retrieval.text_to_sql.visualization.chart_specs import (
     generate_chart_specs,
 )
@@ -78,7 +79,8 @@ def analyze_and_visualize(
                     question=question,
                     df_size=len(df),
                     df_columns=list(df.columns),
-                ),
+                )
+                + chart_language_directive(),
             ),
         ]
         recommendation = invoke_with_structured_output(

@@ -13,6 +13,7 @@ from typing import Dict, Any
 
 from langchain_core.messages import AIMessage
 
+from auto_ontology.retrieval.language_directives import localized
 from auto_ontology.retrieval.text_to_sql.base import BaseAgent
 from auto_ontology.retrieval.text_to_sql.state import AgentState
 
@@ -64,7 +65,10 @@ class SQLUnconstructableAgent(BaseAgent):
         response_text = (
             unconstructable
             if unconstructable
-            else "SQL can't be constructed from the data."
+            else localized(
+                "SQL can't be constructed from the data.",
+                "이 데이터로는 SQL을 만들 수 없습니다.",
+            )
         )
 
         # Same keys as a successful answer so consumers (persistence, the chart

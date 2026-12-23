@@ -15,6 +15,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from auto_ontology.dal.datasources import store_column_descriptions
+from auto_ontology.semantic import korean
 from auto_ontology.semantic.date_format import is_date_type
 from auto_ontology.semantic.models import ColumnAttributeSpec, ColumnDescriptionResult
 from auto_ontology.utils.catalog_reembed import refresh_catalog_embeddings
@@ -22,6 +23,7 @@ from auto_ontology.utils.llm_invoke import (
     get_llm_client,
     invoke_with_structured_output,
 )
+from auto_ontology.utils.language import is_korean
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,8 @@ def to_term_name(table_name: str) -> str:
     If nothing word-like remains, the stripped table name itself is returned,
     never an empty name.
     """
+    if is_korean():
+        return korean.term_name_from_physical(table_name)
     stripped = unicodedata.normalize("NFC", table_name.strip())
     separated = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", stripped)
     separated = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", separated)
@@ -102,7 +106,25 @@ def _get_column_samples(
         return []
     name = col.get("name", "")
     samples = (columns_profiling_samples.get(name) or {}).get("sample_values") or []
-    return [str(s) for s in samples]
+    values = [str(s) for s in samples]
+    if is_korean():
+        # In Korean mode almost every column has a comment, so this suffix is
+        # the normal path, and it is stored in the description for good: keep
+        # it to short category-like values. Long text (비고, 주소) and ids only
+        # dilute the attribute embedding and copy raw data into prompts.
+        values = [
+            v
+            for v in values
+            if len(v) <= _MAX_DESCRIPTION_SAMPLE_LEN and not _UUID_RE.fullmatch(v)
+        ][:_MAX_DESCRIPTION_SAMPLES]
+    return values
+
+
+_MAX_DESCRIPTION_SAMPLE_LEN = 30
+_MAX_DESCRIPTION_SAMPLES = 10
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
 
 
 def _describe_column_batch(
@@ -142,7 +164,10 @@ def describe_columns(
         result = invoke_with_structured_output(
             get_llm_client(temperature=0.0),
             [
-                SystemMessage(content=system_prompt),
+                SystemMessage(
+                    content=system_prompt
+                    + korean.language_suffix(korean.COLUMN_DESCRIPTION_PROMPT_SUFFIX)
+                ),
                 HumanMessage(content=prompt),
             ],
             ColumnDescriptionResult,

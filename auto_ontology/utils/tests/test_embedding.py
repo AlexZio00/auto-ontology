@@ -61,6 +61,12 @@ def _ok(request: httpx.Request, *, reverse: bool = False) -> httpx.Response:
     return httpx.Response(200, json={"object": "list", "data": data, "model": "m"})
 
 
+@pytest.fixture(autouse=True)
+def _no_dimensions_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's .env may set EMBED_DIMENSIONS; these tests assume it unset."""
+    monkeypatch.delenv("EMBED_DIMENSIONS", raising=False)
+
+
 @pytest.fixture
 def endpoint(
     monkeypatch: pytest.MonkeyPatch,
@@ -673,3 +679,36 @@ def test_embed_settings_are_read_when_asked_for_not_when_the_module_loads(
     assert params.model_name == "a-model-set-after-import"
     assert params.embed_invoke_url == "https://embed.example/v1"
     assert params.api_key == "a-key"
+
+
+def test_embed_dimensions_is_sent_when_configured(
+    endpoint: Callable[[Handler], list[httpx.Request]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Models that shorten vectors (Qwen3-Embedding, text-embedding-3) must be
+    asked for the store's width, or every write fails the dimension check."""
+    monkeypatch.setenv("EMBED_REQUEST_DIMENSIONS", "1")
+    monkeypatch.setenv("EMBED_DIMENSIONS", "1024")
+    seen = endpoint(_ok)
+
+    embed_texts(["orders"], _params(model_name="qwen/qwen3-embedding-8b"), "passage")
+
+    assert json.loads(seen[0].content)["dimensions"] == 1024
+
+
+@pytest.mark.parametrize(
+    ("switch", "raw"), [("", "1024"), ("0", "1024"), ("1", "abc"), ("1", "0")]
+)
+def test_embed_dimensions_is_not_sent_unless_asked_for(
+    endpoint: Callable[[Handler], list[httpx.Request]],
+    monkeypatch: pytest.MonkeyPatch,
+    switch: str,
+    raw: str,
+) -> None:
+    monkeypatch.setenv("EMBED_REQUEST_DIMENSIONS", switch)
+    monkeypatch.setenv("EMBED_DIMENSIONS", raw)
+    seen = endpoint(_ok)
+
+    embed_texts(["orders"], _params(), "passage")
+
+    assert "dimensions" not in json.loads(seen[0].content)

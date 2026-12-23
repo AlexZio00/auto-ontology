@@ -17,10 +17,25 @@ blank thinking step.
 
 from __future__ import annotations
 
+from auto_ontology.utils.language import is_korean
+
 NODE_LABELS: dict[str, str] = {
     "react_sql_agent": "Searching the data and writing SQL",
     "format_and_respond": "Formatting response",
     "unconstructable_sql_response": "SQL could not be constructed",
 }
 
-__all__ = ["NODE_LABELS"]
+KOREAN_NODE_LABELS: dict[str, str] = {
+    "react_sql_agent": "데이터 검색 및 SQL 작성 중",
+    "format_and_respond": "답변 정리 중",
+    "unconstructable_sql_response": "SQL을 만들 수 없음",
+}
+
+
+def node_label(node_name: str) -> str:
+    """Label for *node_name* in the deployment language; the raw name if unknown."""
+    labels = KOREAN_NODE_LABELS if is_korean() else NODE_LABELS
+    return labels.get(node_name, NODE_LABELS.get(node_name, node_name))
+
+
+__all__ = ["KOREAN_NODE_LABELS", "NODE_LABELS", "node_label"]

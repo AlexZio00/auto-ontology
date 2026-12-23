@@ -40,6 +40,10 @@ from auto_ontology.retrieval.conversation.cutoff import (
 )
 from auto_ontology.retrieval.conversation.inventory import inventory_listing
 from auto_ontology.retrieval.conversation.outline import outline_listing
+from auto_ontology.retrieval.language_directives import (
+    agent_language_directive,
+    localize_tools,
+)
 from auto_ontology.retrieval.text_to_sql.agents.sql_execution import (
     QueryResponse,
     _run_sql,
@@ -789,6 +793,7 @@ def run_episode(
         system_prompt = f"{system_prompt}\n\n{dialect_rules}"
     if shorten_answer and writes_sql:
         system_prompt = f"{system_prompt}\n\n{prompts.SHORT_ANSWER_RULES}"
+    system_prompt += agent_language_directive()
     can_ask = ctx.ask_user is not None and (
         ctx.submit_sql is not None or config.ask_user_enabled()
     )
@@ -869,7 +874,7 @@ def run_episode(
             )
             messages.append(HumanMessage(content=last_call))
             trajectory.append({"role": "human", "content": last_call})
-        tools = tools_now(last_turn, out_of_queries)
+        tools = localize_tools(tools_now(last_turn, out_of_queries))
         if [t["function"]["name"] for t in tools] != offered:
             offered = [t["function"]["name"] for t in tools]
             bound = llm.bind_tools(tools)

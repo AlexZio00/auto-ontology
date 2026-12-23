@@ -21,6 +21,7 @@ import sqlglot
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlglot import exp
 
+from auto_ontology.semantic import korean
 from auto_ontology.semantic.models import (
     SqlAttributeExtractionResult,
     SqlAttributeProposal,
@@ -322,7 +323,13 @@ def extract_sql_attributes(
 
     result = invoke_with_structured_output(
         get_llm_client(temperature=0.0),
-        [SystemMessage(content=_SYSTEM), HumanMessage(content=prompt)],
+        [
+            SystemMessage(
+                content=_SYSTEM
+                + korean.language_suffix(korean.SQL_ATTRIBUTE_PROMPT_SUFFIX)
+            ),
+            HumanMessage(content=prompt),
+        ],
         SqlAttributeExtractionResult,
     )
     if result is None:

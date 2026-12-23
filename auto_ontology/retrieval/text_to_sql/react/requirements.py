@@ -201,7 +201,9 @@ def extract_requirements(llm: Any, question: str) -> list[Requirement]:
         llm,
         [
             SystemMessage(content=_SYSTEM_PROMPT),
-            HumanMessage(content=json.dumps({"question": question})),
+            HumanMessage(
+                content=json.dumps({"question": question}, ensure_ascii=False)
+            ),
         ],
         QuestionRequirements,
     )

@@ -23,6 +23,7 @@ from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
 from auto_ontology.semantic.embed import SemanticEmbedder
 from auto_ontology.semantic.models import ProcessTableResult
 from auto_ontology.semantic.visit_enter import process_table, reset_sampling_breaker
+from auto_ontology.utils.language import is_korean
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +310,8 @@ def compile_semantic_layer(
     count = 0
     failed_tables: dict[str, str] = {}
     sql_attr_failures: dict[str, list[str]] = {}
+    fallback_tables: list[str] = []
+    rejected_labels = 0
 
     if embedder is not None:
         embedder.vdb.create_index()
@@ -325,6 +328,9 @@ def compile_semantic_layer(
                 failed_tables[failed_table["id"]] = _qualified_name(failed_table)
             elif result is not None:
                 count += 1
+                rejected_labels += result.rejected_labels
+                if result.used_fallback_terms:
+                    fallback_tables.append(futures[future]["name"])
                 logger.debug(
                     "  terms=%s attrs=%s sql_attrs=%s",
                     result.term_names,
@@ -365,6 +371,14 @@ def compile_semantic_layer(
         )
     elif not failed_tables:
         logger.info("Compilation complete — %d table(s) processed", count)
+    if is_korean():
+        logger.info(
+            "Korean term quality — %d table(s) fell back to physical names %s, "
+            "%d LLM label(s) rejected",
+            len(fallback_tables),
+            fallback_tables[:20],
+            rejected_labels,
+        )
 
     if failed_tables:
         # This pass must not be recorded as a success with tables missing.

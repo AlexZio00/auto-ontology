@@ -47,6 +47,8 @@ from decimal import Decimal
 from itertools import combinations, permutations
 from typing import Any
 
+from auto_ontology.utils.language import is_korean
+
 _SMALL = 12
 _RELATIVE = 0.011
 _ABSOLUTE = 0.006
@@ -87,6 +89,18 @@ _DAY_OF_MONTH = re.compile(
 )
 # Quoted SQL and identifiers: fenced blocks and inline code spans.
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+# "1억 2,345만 원" and "1.2억": amounts counted in 만/억/조, which _NUMBER would
+# read in pieces ("1.2") and hold against the rows. They are not checked.
+_KOREAN_AMOUNT = re.compile(
+    r"-?\d[\d,]*(?:\.\d+)?\s?[천백십]?[만억조](?:\s?\d[\d,]*(?:\.\d+)?\s?[천백십]?[만억]?)*"
+)
+# "2026년 12월 23일" is a date and "상위 20개" a "top N"; neither is a measure.
+_KOREAN_UNCHECKED = re.compile(
+    r"\d{2,4}\s?년|\d{1,2}\s?(?:월|일|분기|시)(?!간)|(?:상위|하위|최근|처음|제)\s?\d[\d,]*"
+)
+# Particles and counters follow a number without a space ("587건은"), and
+# _NUMBER takes a digit touching a letter for part of an identifier.
+_HANGUL_EDGE = re.compile(r"(?<=[\d%])(?=[가-힣])|(?<=[가-힣])(?=\d)")
 _RANK_WORD = re.compile(r"\b(?:top|bottom|first|last|best|worst)\s+$", re.IGNORECASE)
 # A number in SQL, and what before a ``-`` says whether it is a sign.
 _SQL_NUMBER = re.compile(r"(?<![A-Za-z_\d.])(-?)\s*(\d+(?:\.\d+)?)(?![\w.])")
@@ -153,7 +167,11 @@ def numbers_in(text: str) -> list[Quantity]:
 
 def _prose(response: str) -> str:
     """The response without code spans and days of the month."""
-    return _DAY_OF_MONTH.sub(" ", _CODE.sub(" ", response or ""))
+    prose = _DAY_OF_MONTH.sub(" ", _CODE.sub(" ", response or ""))
+    if not is_korean():
+        return prose
+    prose = _KOREAN_UNCHECKED.sub(" ", _KOREAN_AMOUNT.sub(" ", prose))
+    return _HANGUL_EDGE.sub(" ", prose)
 
 
 def _sql_numbers(sql: str) -> set[float]:
@@ -282,7 +300,10 @@ def _supported(
 
 
 def _stated(text: str) -> set[float]:
-    return {n for q in numbers_in(text or "") for n, _ in q.readings}
+    text = text or ""
+    if is_korean():
+        text = _HANGUL_EDGE.sub(" ", text)
+    return {n for q in numbers_in(text) for n, _ in q.readings}
 
 
 def _checked(response: str, question: str, sql: str) -> list[Quantity]:

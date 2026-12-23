@@ -11,6 +11,7 @@ import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
+from auto_ontology.semantic import korean
 from auto_ontology.dal.sql_attributes import (
     get_full_sql_attribute_by_id,
     set_sql_attribute_description_suggestion,
@@ -101,7 +102,13 @@ def suggest_sql_attribute_description(attr_id: str) -> str | None:
     llm = get_llm_client(temperature=0.0, max_tokens=4096)
     response = invoke_with_structured_output(
         llm,
-        [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=prompt)],
+        [
+            SystemMessage(
+                content=_SYSTEM_PROMPT
+                + korean.language_suffix(korean.COLUMN_DESCRIPTION_PROMPT_SUFFIX)
+            ),
+            HumanMessage(content=prompt),
+        ],
         _DescriptionSuggestionResponse,
     )
     if response is None:

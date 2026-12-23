@@ -358,7 +358,9 @@ def extract_conflicts(llm: Any, question: str, evidence: str) -> list[EvidenceCo
         [
             SystemMessage(content=_SYSTEM_PROMPT),
             HumanMessage(
-                content=json.dumps({"question": question, "evidence": evidence})
+                content=json.dumps(
+                    {"question": question, "evidence": evidence}, ensure_ascii=False
+                )
             ),
         ],
         EvidenceConflicts,

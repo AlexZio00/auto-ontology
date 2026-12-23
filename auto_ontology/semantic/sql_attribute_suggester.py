@@ -28,6 +28,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from auto_ontology.dal.terms import fetch_table_schema_map, fetch_terms_with_sqls
+from auto_ontology.semantic import korean
 from auto_ontology.semantic.constants import SEMANTIC_SOURCE, SQL_ATTR_SOURCE_SQL
 from auto_ontology.server.sql_attributes.service import (
     SqlAttributeExpressionConflict,
@@ -502,6 +503,7 @@ def _judge_with_llm(
                 "A SqlAttribute is a named, reusable SQL expression — a filter, "
                 "aggregation, or calculation — that captures a clear business concept "
                 "and is specific enough to be useful while general enough to recur."
+                + korean.language_suffix(korean.SQL_ATTRIBUTE_PROMPT_SUFFIX)
             )
         ),
         HumanMessage(

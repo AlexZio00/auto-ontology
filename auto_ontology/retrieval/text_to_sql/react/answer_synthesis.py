@@ -14,6 +14,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import Field
 
+from auto_ontology.retrieval.language_directives import (
+    answer_language_directive,
+    localized,
+)
 from auto_ontology.retrieval.text_to_sql.models import is_placeholder_string
 from auto_ontology.retrieval.text_to_sql.react import config
 from auto_ontology.retrieval.text_to_sql.react.answer_numbers import (
@@ -36,7 +40,12 @@ _SLICED_NOTICE = (
     "Note: the database returned only part of the result, so figures above may "
     "not cover every row."
 )
+_SLICED_NOTICE_KO = (
+    "참고: 데이터베이스가 결과의 일부만 돌려주었으므로 위 수치가 모든 행을 "
+    "포함하지 않을 수 있습니다."
+)
 _NOT_RUN = "The query was accepted without being run, so there is no result to report."
+_NOT_RUN_KO = "쿼리를 실행하지 않고 받아들였기 때문에 보고할 결과가 없습니다."
 
 
 class GroundedAnswer(StrictLLMOutputModel):
@@ -123,26 +132,40 @@ def deterministic_answer(rows: list[dict[str, Any]], *, complete: bool = True) -
     against the attached result.
     """
     if not rows:
-        return "The executed query returned no matching rows."
+        return localized(
+            "The executed query returned no matching rows.",
+            "조건에 맞는 행이 없습니다.",
+        )
     if len(rows) == 1 and complete:
-        return f"The executed result is: {_row_text(rows[0])}."
+        return localized(
+            f"The executed result is: {_row_text(rows[0])}.",
+            f"조회 결과: {_row_text(rows[0])}",
+        )
 
     shown = rows[:_FALLBACK_ROW_LIMIT]
     if not complete:
-        head = f"Only part of the result is available. The first {len(shown)} rows are:"
+        head = localized(
+            f"Only part of the result is available. The first {len(shown)} rows are:",
+            f"결과의 일부만 있습니다. 처음 {len(shown)}개 행:",
+        )
     elif len(shown) == len(rows):
-        head = f"The executed query returned {len(rows)} rows:"
+        head = localized(
+            f"The executed query returned {len(rows)} rows:",
+            f"조회 결과 {len(rows)}개 행:",
+        )
     else:
-        head = (
-            f"The executed query returned {len(rows)} rows. The first {len(shown)} are:"
+        head = localized(
+            f"The executed query returned {len(rows)} rows. The first {len(shown)} are:",
+            f"조회 결과 {len(rows)}개 행 중 처음 {len(shown)}개:",
         )
     lines = "\n".join(f"- {_row_text(row)}" for row in shown)
     if len(shown) == len(rows) and complete:
         return f"{head}\n{lines}"
-    return (
-        f"{head}\n{lines}\n\n"
-        "The attached result rows are the source of truth for the full set."
+    note = localized(
+        "The attached result rows are the source of truth for the full set.",
+        "전체 결과는 첨부된 결과 행을 기준으로 확인하세요.",
     )
+    return f"{head}\n{lines}\n\n{note}"
 
 
 def _result_payload(
@@ -289,7 +312,7 @@ def synthesize_answer(
         # spent); a query that ran and matched nothing returns ``["[]"]``. There
         # are no rows to ground in, so claiming "no matching rows" would be false.
         _outcome("not_run", 0)
-        return draft.strip() or _NOT_RUN
+        return draft.strip() or localized(_NOT_RUN, _NOT_RUN_KO)
     rows = rows_from_result(result)
     result_payload, complete = _result_payload(rows, sliced=sliced)
     fallback = deterministic_answer(rows, complete=complete)
@@ -307,7 +330,8 @@ def synthesize_answer(
         # A database-truncated result is partial for the reader too, so a total
         # the draft states may not cover every row. A result only too large for
         # the model's preview is whole in the attached rows and needs no notice.
-        return f"{kept}\n\n{_SLICED_NOTICE}" if sliced else kept
+        notice = localized(_SLICED_NOTICE, _SLICED_NOTICE_KO)
+        return f"{kept}\n\n{notice}" if sliced else kept
 
     payload = {
         "question": question,
@@ -317,7 +341,7 @@ def synthesize_answer(
         "reviewed_semantic_metadata": _semantic_context(semantic_metadata, sql),
     }
     messages: list[BaseMessage] = [
-        SystemMessage(content=_SYSTEM_PROMPT),
+        SystemMessage(content=_SYSTEM_PROMPT + answer_language_directive()),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False, default=str)),
     ]
 

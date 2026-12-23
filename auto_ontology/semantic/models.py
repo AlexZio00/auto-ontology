@@ -19,6 +19,9 @@ class ProcessTableResult:
     attr_names: list[str] = field(default_factory=list)
     sql_attr_names: list[str] = field(default_factory=list)
     sql_attr_failed_terms: list[str] = field(default_factory=list)
+    # Counted in Korean mode only (see TableTermsResult).
+    rejected_labels: int = 0
+    used_fallback_terms: bool = False
 
 
 class TermColumnRef(BaseModel):
@@ -97,6 +100,10 @@ class TableTermsResult(BaseModel):
     # Why these Terms are a deterministic placeholder rather than the model's
     # proposal; ``None`` when the model produced them.
     fallback_reason: str | None = None
+    # Korean mode only: LLM labels replaced by a fallback, and whether the whole
+    # table fell back because structured output failed.
+    rejected_labels: int = 0
+    used_fallback_terms: bool = False
 
 
 class SeedSelectionResult(BaseModel):
