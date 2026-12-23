@@ -100,7 +100,11 @@ export default async function RootLayout({
 		: true;
 
 	return (
-		<html lang="en" className={`h-full font-sans antialiased`} suppressHydrationWarning>
+		<html
+			lang={process.env.NEXT_PUBLIC_UI_LOCALE === 'ko' ? 'ko' : 'en'}
+			className={`h-full font-sans antialiased`}
+			suppressHydrationWarning
+		>
 			<head>
 				<script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
 			</head>

@@ -442,6 +442,11 @@ body {
 	font-weight: var(--font-weight-normal);
 }
 
+/* Korean breaks lines between words, not between syllables. */
+:lang(ko) body {
+	word-break: keep-all;
+}
+
 @media (min-width: 640px) {
 	/* body {
 		padding-left: max(2rem, env(safe-area-inset-left, 0px));

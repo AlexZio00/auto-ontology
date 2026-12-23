@@ -71,13 +71,22 @@ FROM base-node AS builder
 # Defaults to the in-cluster Service name used by the helm chart.
 ARG PYTHON_API_URL=http://auto-ontology:3001
 
+# Screen language and number display, baked in at build time. Empty keeps the
+# English UI and en-US / USD numbers.
+ARG NEXT_PUBLIC_UI_LOCALE=
+ARG NEXT_PUBLIC_NUMBER_LOCALE=
+ARG NEXT_PUBLIC_CURRENCY=
+
 ARG PNPM_VERSION
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     CI=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     NEXT_OUTPUT=standalone \
-    PYTHON_API_URL=${PYTHON_API_URL}
+    PYTHON_API_URL=${PYTHON_API_URL} \
+    NEXT_PUBLIC_UI_LOCALE=${NEXT_PUBLIC_UI_LOCALE} \
+    NEXT_PUBLIC_NUMBER_LOCALE=${NEXT_PUBLIC_NUMBER_LOCALE} \
+    NEXT_PUBLIC_CURRENCY=${NEXT_PUBLIC_CURRENCY}
 
 RUN npm install -g --silent corepack@latest \
  && corepack enable \

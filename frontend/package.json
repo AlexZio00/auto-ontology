@@ -13,6 +13,7 @@
 		"build": "prisma generate && next build",
 		"lint": "eslint .",
 		"openapi": "tsx scripts/generate-openapi.ts",
+		"i18n:check": "node i18n/check.mjs",
 		"format": "prettier --write .",
 		"format:check": "prettier --check ."
 	},
