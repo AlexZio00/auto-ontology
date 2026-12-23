@@ -20,6 +20,13 @@ OUT="$BUILD/runs/$LABEL"
 mkdir -p "$OUT"
 cd "$ROOT"
 
+# run_eval.py calls FastAPI directly, which only answers holders of AUTH_SECRET.
+if [ -z "${AUTH_SECRET:-}" ] && [ -f .env ]; then
+	AUTH_SECRET=$(uv run --no-sync python -c \
+		'from dotenv import dotenv_values; print(dotenv_values(".env").get("AUTH_SECRET") or "")')
+	export AUTH_SECRET
+fi
+
 total() {
 	uv run --no-sync python "$EVAL/pipeline.py" spend 2>/dev/null |
 		sed -n 's/.*key total \$\([0-9.]*\).*/\1/p'

@@ -87,6 +87,8 @@ def main() -> int:
 
     def structured(client) -> str:
         result = llm_invoke.safe_invoke_with_structured_output(client, _PROMPT, _Term)
+        if result is None:
+            raise RuntimeError("the model returned no structured result")
         return f"{result!r}"
 
     run("text, max_tokens=300", plain)

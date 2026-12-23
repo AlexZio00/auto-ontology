@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import hmac
 import importlib.util
 import io
 import json
@@ -151,13 +153,20 @@ def results_match(
 def _api(path: str, *, body: dict | None = None, stream: bool = False):
     """Call the app. With ``AUTO_ONTOLOGY_API_TOKEN`` through the web app (3000),
     without it straight to FastAPI (3001), which serves stateless chat without
-    a user."""
+    a user. FastAPI only answers the gateway, so that path needs the
+    ``AUTH_SECRET`` the server was started with."""
     token = os.environ.get("AUTO_ONTOLOGY_API_TOKEN")
     default = "http://localhost:3000" if token else "http://localhost:3001"
     base = os.environ.get("AUTO_ONTOLOGY_URL", default).rstrip("/")
     headers = {"Content-Type": "application/json"}
     if token:
         headers["x-api-key"] = token
+    elif secret := os.environ.get("AUTH_SECRET", "").strip(" \t\r\n"):
+        # Same derivation as auto_ontology/infra/gateway_auth.py; repeated here
+        # because this script runs on the standard library alone.
+        headers["x-auto-ontology-gateway-token"] = hmac.new(
+            secret.encode(), b"auto-ontology-gateway-v1", hashlib.sha256
+        ).hexdigest()
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
         base + path,

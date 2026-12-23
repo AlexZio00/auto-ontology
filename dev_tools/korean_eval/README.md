@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 # 한국어 평가 세트 (`korean_eval`)
 
 한국 중소기업 DB에서 한국어 모드가 얼마나 잘 동작하는지 재는 도구입니다.
-가상 유통사 DB(`korean_smb`, 14개 테이블)와 한국어 질문 47개, 정답 SQL, 채점기로 구성됩니다.
-q01–q30은 기본, q31–q47은 더 어려운 한국어 사례입니다.
+가상 유통사 DB(`korean_smb`, 14개 테이블)와 한국어 질문 50개, 정답 SQL, 채점기로 구성됩니다.
+q01–q30은 기본, q31–q50은 더 어려운 한국어 사례입니다.
 고객사 DB 없이 같은 조건으로 반복 측정할 수 있어서, 패치 전후를 숫자로 비교할 때 씁니다.
 
 ## 무엇을 시험하나
@@ -96,6 +96,8 @@ python3 -I dev_tools/korean_eval/run_eval.py ask      # 이어서 실행 가능,
 python3 -I dev_tools/korean_eval/run_eval.py score    # build/report.md
 python3 -I dev_tools/korean_eval/run_eval.py terms    # build/terms.md: 테이블별 한국어 Term 이름
 ```
+
+API 토큰 없이 FastAPI(3001)에 바로 물을 때는 서버와 같은 `AUTH_SECRET`을 환경 변수로 넣어야 합니다. 넣지 않으면 401이 납니다.
 
 `score`는 앱이 만든 SQL을 픽스처 DB에서 **읽기 전용 트랜잭션**으로 다시 실행해 정답과 비교합니다.
 행 수가 같고 정답의 모든 열이 예측 결과의 서로 다른 열과 값이 같으면 정답입니다.

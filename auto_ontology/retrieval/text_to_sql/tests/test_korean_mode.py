@@ -22,7 +22,7 @@ from auto_ontology.retrieval.text_to_sql.node_labels import (
 from auto_ontology.retrieval.text_to_sql.prompts import (
     create_follow_up_resolution_prompt,
 )
-from auto_ontology.retrieval.text_to_sql.react import loop
+from auto_ontology.retrieval.text_to_sql.react import agent, loop
 from auto_ontology.retrieval.text_to_sql.react import run_sql as run_sql_module
 from auto_ontology.retrieval.text_to_sql.react.answer_numbers import (
     contradicted_numbers,
@@ -197,3 +197,15 @@ def test_node_labels(english: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
     assert node_label("format_and_respond") == KOREAN_NODE_LABELS["format_and_respond"]
     assert node_label("something_new") == "something_new"
+
+
+def test_fixed_answers_follow_the_language(
+    english: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for text in agent._KOREAN:
+        assert agent._fixed(text) == text
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    assert agent._fixed(agent._UNANSWERED).startswith("찾은 데이터로는")
+    assert agent._fixed(agent._NO_ASSUMPTIONS).startswith("질문에 적힌 내용")
+    assert agent._fixed(agent._SNAPSHOT).startswith("이 SQL은")
+    assert agent._fixed(agent._RESULT_ONLY) == "쿼리 결과입니다."

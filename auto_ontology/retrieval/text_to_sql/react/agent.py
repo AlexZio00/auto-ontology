@@ -37,6 +37,7 @@ from auto_ontology.retrieval.text_to_sql.state import (
     resolve_sources,
     get_standalone_question,
 )
+from auto_ontology.utils.language import is_korean
 
 STEP_NAME = "react_sql_agent"
 
@@ -50,6 +51,25 @@ _SNAPSHOT = (
     "The SQL reads no table: it states what an earlier query found in the "
     "current data and does not recompute the answer when the data changes."
 )
+_RESULT_ONLY = "Here is the result of the query."
+
+_KOREAN = {
+    _UNANSWERED: (
+        "찾은 데이터로는 이 질문에 답하는 쿼리를 만들지 못했습니다. "
+        "질문을 바꿔 보거나, 쓰려는 테이블이나 지표 이름을 함께 적어 주세요."
+    ),
+    _NO_ASSUMPTIONS: "질문에 적힌 내용 외에 따로 가정한 것은 없습니다.",
+    _SNAPSHOT: (
+        "이 SQL은 테이블을 읽지 않습니다. 앞선 쿼리가 현재 데이터에서 찾은 값을 "
+        "그대로 적은 것이라, 데이터가 바뀌어도 답을 다시 계산하지 않습니다."
+    ),
+    _RESULT_ONLY: "쿼리 결과입니다.",
+}
+
+
+def _fixed(text: str) -> str:
+    """One of this module's fixed sentences, in the configured language."""
+    return _KOREAN[text] if is_korean() else text
 
 
 def _tool_thought(call: dict[str, Any]) -> str:
@@ -184,7 +204,7 @@ class ReactSQLAgent(BaseAgent):
         if submission is None:
             self.logger.info("ReAct episode ended without an answer: %s", result.reason)
             path_state["unconstructable_explanation"] = (
-                ctx.prediction_refusal or _UNANSWERED
+                ctx.prediction_refusal or _fixed(_UNANSWERED)
             )
             path_state["custom_analyses_used"] = custom_analyses_used(
                 ctx, None, dialect
@@ -260,13 +280,13 @@ class ReactSQLAgent(BaseAgent):
                 submission.response
                 if submission.response
                 and not is_placeholder_string(submission.response)
-                else "Here is the result of the query."
+                else _fixed(_RESULT_ONLY)
             )
         assumptions = submission.assumptions
         if submission.snapshot:
             # Added here rather than asked of synthesis, which can drop it.
-            answer = f"{answer}\n\n{_SNAPSHOT}"
-            assumptions = f"{assumptions}\n{_SNAPSHOT}".strip()
+            answer = f"{answer}\n\n{_fixed(_SNAPSHOT)}"
+            assumptions = f"{assumptions}\n{_fixed(_SNAPSHOT)}".strip()
         if ctx.evidence_conflicts_applied:
             # Same reason: an answer that follows evidence the question
             # contradicts must say so, whoever wrote its words.
@@ -293,7 +313,7 @@ class ReactSQLAgent(BaseAgent):
             answer = f"{answer}\n\n{note}"
             assumptions = f"{assumptions}\n{note}".strip()
         path_state["sql_generation_result"] = SQLGenerationModel(
-            thought=assumptions or _NO_ASSUMPTIONS,
+            thought=assumptions or _fixed(_NO_ASSUMPTIONS),
             sql_code=submission.sql,
             response=answer,
         )
