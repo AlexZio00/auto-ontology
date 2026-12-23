@@ -59,6 +59,20 @@ License 2.0 asks, these are the files this edition modified or added.
 - `frontend/next.config.ts`
 - `frontend/package.json`
 
+## Removed
+
+Workflows that publish NVIDIA images, charts and docs.
+
+- `.github/workflows/publish-api-docs.yml`
+- `.github/workflows/release-all.yml`
+- `.github/workflows/release-docker.yml`
+- `.github/workflows/release-helm.yml`
+- `.github/workflows/request-nvskills-ci.yml`
+- `.github/workflows/staging-publish-chart.yml`
+- `.github/workflows/staging-publish-frontend.yml`
+- `.github/workflows/staging-publish-image.yml`
+- `.github/workflows/staging-publish-mcp.yml`
+
 ## Added
 
 - `README.ko.md`
