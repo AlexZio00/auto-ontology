@@ -83,7 +83,8 @@ score with the same model before the change.
 |---|---|
 | Search (`retrieve`, embeddings) | `uv run --no-sync python dev_tools/korean_eval/bench_retrieve.py --out before.json`, change, then `--out after.json --compare before.json`: time, embedding requests per search, and every search whose text changed |
 | Vector store filters or index | `uv run --no-sync python dev_tools/korean_eval/bench_filtered_search.py --dimensions <your model's width>`: rows returned, recall and empty searches against an exact scan on a 40,000-row catalog (`--plain-scan` is the index's default behaviour). Measure at the real width: an index setting that helps at 256 moved searches onto a table scan at 1024 |
-| Chat workers, concurrency | `ask --jobs 4` against a freshly started server: `over 2s` in the report, with `CHAT_WARM_WORKERS` at 1, 2 and 4 |
+| Chat workers, concurrency | `ask --jobs 4` against a freshly started server: `over 2s` in the report, with `CHAT_WARM_WORKERS` at 1, 2 and 4, and with `CHAT_WORKER_START=spawn` (how workers start off Linux) |
+| Memory (imports, worker start) | `dev_tools/korean_eval/server_memory.sh` on the freshly started server and again after `ask --jobs 4`: `total pss`, and a worker's `private`. Compare before and after with nothing else running: the total moves with other Python processes on the machine |
 
 ## Unit tests without Docker
 

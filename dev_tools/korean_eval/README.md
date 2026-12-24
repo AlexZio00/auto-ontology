@@ -123,6 +123,7 @@ python3 -I dev_tools/korean_eval/local_models.py --port 8765 &
 | `bench_retrieve.py --out a.json` / `--compare a.json` | 질문 103개를 검색 한 번씩 돌린 시간, 검색당 임베딩 요청 수, 바뀐 검색 결과 |
 | `bench_filtered_search.py` | 4만 행짜리 가상 카탈로그에서 라벨별 검색이 돌려준 행 수와 재현율, 빈 검색 수 (`--plain-scan`은 인덱스 기본 동작). `--dimensions`는 쓰는 임베딩 모델의 폭으로 준다: 폭에 따라 Postgres가 고르는 실행 계획이 달라진다 |
 | `run_eval.py ask --jobs 4` 뒤 `score` | 질문당 시간과 2초 넘게 걸린 질문 수(작업 프로세스가 새로 뜨기를 기다린 질문) |
+| `server_memory.sh` | 떠 있는 서버와 작업 프로세스가 쓰는 메모리 합계(`total pss`)와 프로세스별 단독 사용량(`private`). 리눅스 전용 |
 
 ## 어려운 시험지
 

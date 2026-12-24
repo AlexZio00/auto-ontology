@@ -187,10 +187,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(200, {"status": "ok"})
 
     def do_POST(self) -> None:  # noqa: N802
-        length = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(length) or b"{}")
         path = self.path.rstrip("/")
         try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
             if path == "/stats/reset":
                 with _STATS_LOCK:
                     _STATS.clear()
