@@ -73,11 +73,12 @@ export function compactNumber(value: number): string {
 	if (!Number.isFinite(value)) return '–';
 	if (!UPSTREAM_COMPACT) {
 		// The locale's own units: ko-KR gives "3.5만", "1.2억". Below 10,000 the
-		// plain number reads better than "1.2천".
+		// plain number reads better than "1.2천". Two decimals, because an axis is
+		// cut into quarters: 12,500 is "1.25만", and "1.3만" would be wrong.
 		if (Math.abs(value) < 1e4) return localeNumber(value);
 		return value.toLocaleString(NUMBER_LOCALE, {
 			notation: 'compact',
-			maximumFractionDigits: 1,
+			maximumFractionDigits: 2,
 		});
 	}
 	const abs = Math.abs(value);
@@ -104,7 +105,7 @@ export function formatValue(value: number, format: ValueFormat = 'number'): stri
 				style: 'currency',
 				currency: CURRENCY,
 				...(Math.abs(value) >= 1e4 ? { notation: 'compact' as const } : {}),
-				maximumFractionDigits: 1,
+				maximumFractionDigits: 2,
 			});
 		default:
 			return localeNumber(value);
