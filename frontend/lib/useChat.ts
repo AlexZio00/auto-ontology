@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelChat, streamChat, watchChat } from '@/api/chat';
 import { conversationsApi, toConversation } from '@/api/conversations';
 import { GENERIC_ANSWER_ERROR, buildSqlAnswerMessage, isResultMessage } from '@/lib/answerMessages';
+import { stringifySqlResponse } from '@/lib/sqlResponse';
 import type { ChartsEvent, ChatMessage, GraphStep, ResultEvent, StepEvent } from '@/types/chat';
 
 let nextId = 0;
@@ -81,6 +82,9 @@ export const useChat = () => {
 	// In-flight cancel from Stop — the next send awaits this so it doesn't race
 	// the server still holding the conversation slot (and get a 409).
 	const cancelInFlightRef = useRef<Promise<void> | null>(null);
+	// Id of the bubble showing a run's result table while its chart is still
+	// being made, so the `charts` event can take that bubble's place.
+	const previewIdRef = useRef<string | null>(null);
 	// Mirrors `messages` for the async watch callbacks, which need the current
 	// transcript without re-creating `resumeIfRunning` on every new message.
 	const messagesRef = useRef(messages);
@@ -135,13 +139,42 @@ export const useChat = () => {
 	// did, so both a live send and a reattached `/chat/watch` get it exactly
 	// the same way. `requestId` still guards against a stale event landing
 	// after the user moved on to a different send/resume.
-	const appendChartsMessage = useCallback(
-		(event: ChartsEvent, requestId: number) => {
-			if (requestId !== requestIdRef.current) return;
-			appendAssistantMessage(event.content, { sqlResponse: event.sql_response ?? undefined });
-		},
-		[appendAssistantMessage],
-	);
+	//
+	// It takes the place of the preview table below, or goes at the end when
+	// there is none (history reloaded meanwhile).
+	const showChartsMessage = useCallback((event: ChartsEvent, requestId: number) => {
+		if (requestId !== requestIdRef.current) return;
+		const id = previewIdRef.current ?? uid();
+		previewIdRef.current = null;
+		const message: ChatMessage = {
+			id,
+			role: 'assistant',
+			content: event.content,
+			sqlResponse: event.sql_response ?? undefined,
+			timestamp: Date.now(),
+		};
+		setMessages((prev) =>
+			prev.some((m) => m.id === id)
+				? prev.map((m) => (m.id === id ? message : m))
+				: [...prev, message],
+		);
+	}, []);
+
+	// The rows arrive with the answer, but the chart takes another model call:
+	// show them as a table meanwhile, in the form Message 2 falls back to when
+	// there is no chart. Stop takes it away again: a stopped chart step saves no
+	// Message 2, so a reload would not show it either.
+	const showResultPreview = useCallback((answer: ResultEvent['answer'], requestId: number) => {
+		if (requestId !== requestIdRef.current) return;
+		const sqlResponse = stringifySqlResponse(answer.sql_response_from_db);
+		if (sqlResponse === undefined) return;
+		const id = uid();
+		previewIdRef.current = id;
+		setMessages((prev) => [
+			...prev,
+			{ id, role: 'assistant', content: '', sqlResponse, timestamp: Date.now() },
+		]);
+	}, []);
 
 	// Picks up the assistant turn a run that finished just before we attached
 	// left behind. Adopts every snapshot it reads, so the prose shows up as soon
@@ -193,6 +226,9 @@ export const useChat = () => {
 		controllerRef.current = null;
 		resumeControllerRef.current?.abort();
 		resumeControllerRef.current = null;
+		const previewId = previewIdRef.current;
+		previewIdRef.current = null;
+		if (previewId) setMessages((prev) => prev.filter((m) => m.id !== previewId));
 
 		const conversationId = activeRunConvIdRef.current;
 		activeRunConvIdRef.current = null;
@@ -228,6 +264,7 @@ export const useChat = () => {
 			// Supersedes any charts event still pending from this tab's own
 			// previous send, so its bubble can't land on top of this run.
 			const requestId = (requestIdRef.current += 1);
+			previewIdRef.current = null;
 			let sawActivity = false;
 
 			const controller = watchChat(conversationId, {
@@ -281,6 +318,7 @@ export const useChat = () => {
 						return;
 					}
 
+					showResultPreview(event.answer, requestId);
 					setSteps((prev) => [
 						...prev.map((s) => ({ ...s, status: 'completed' as const })),
 						{ node: 'visualize', label: 'Building charts', status: 'active' as const },
@@ -288,7 +326,7 @@ export const useChat = () => {
 				},
 
 				onCharts(event) {
-					appendChartsMessage(event, requestId);
+					showChartsMessage(event, requestId);
 					if (requestId === requestIdRef.current) {
 						setSteps((prev) =>
 							prev.map((s) => ({ ...s, status: 'completed' as const })),
@@ -363,7 +401,8 @@ export const useChat = () => {
 			setMessages,
 			appendSqlAnswerMessage,
 			appendAssistantMessage,
-			appendChartsMessage,
+			showChartsMessage,
+			showResultPreview,
 			pollForPersistedAssistant,
 			updateLiveSql,
 		],
@@ -396,6 +435,7 @@ export const useChat = () => {
 			updateLiveSql(null);
 			setIsLoading(true);
 			const requestId = (requestIdRef.current += 1);
+			previewIdRef.current = null;
 			activeRunConvIdRef.current = conversationId;
 
 			const finishRun = () => {
@@ -443,6 +483,7 @@ export const useChat = () => {
 							return;
 						}
 
+						showResultPreview(event.answer, requestId);
 						// The backend is generating and persisting the chart/table
 						// bubble itself now; keep the "thinking" indicator up under
 						// its own label until `onCharts` delivers it on this stream.
@@ -457,7 +498,7 @@ export const useChat = () => {
 					},
 
 					onCharts(event) {
-						appendChartsMessage(event, requestId);
+						showChartsMessage(event, requestId);
 						if (requestId === requestIdRef.current) finishRun();
 					},
 
@@ -502,7 +543,8 @@ export const useChat = () => {
 		[
 			appendAssistantMessage,
 			appendSqlAnswerMessage,
-			appendChartsMessage,
+			showChartsMessage,
+			showResultPreview,
 			resumeIfRunning,
 			updateLiveSql,
 		],
