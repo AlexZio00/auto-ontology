@@ -91,7 +91,8 @@ score with the same model before the change.
 
 For a change under `frontend/` or to a route a page waits for. Prisma owns the
 `frontend` schema, so give the web app a copy of the store and let it build its
-own tables there:
+own tables there. Stop the API server first: it holds port 3001 and
+connections to `ao_e2e`, which `createdb -T` refuses to copy while in use.
 
 ```bash
 createdb -T ao_e2e ao_web
@@ -100,15 +101,14 @@ psql -d ao_web -c 'DROP SCHEMA frontend CASCADE; CREATE SCHEMA frontend'
 #   PYTHON_API_URL=http://127.0.0.1:3001, AUTO_ONTOLOGY_ADMIN_EMAIL and
 #   AUTO_ONTOLOGY_ADMIN_PASSWORD (the account made at first start)
 uv run --no-sync python -m auto_ontology.server &
-cd frontend && pnpm install --frozen-lockfile && npx prisma db push
-set -a; . ../.env; set +a
-NEXT_PUBLIC_UI_LOCALE=ko npx next build && npx next start -p 3000 &
+(cd frontend && pnpm install --frozen-lockfile && npx prisma db push &&
+  NEXT_PUBLIC_UI_LOCALE=ko npx next build && npx next start -p 3000) &   # reads ../.env
 ```
 
 Drive it with Playwright: `POST /api/auth/sign-in/email` with an `origin`
 header signs the browser context in, then open `/chat`, ask, and take a
 screenshot. To see a page while the ingestion service hangs, listen on port 3002
-and never answer.
+and never answer. Set `POSTGRES_DATABASE` back to `ao_e2e` afterwards.
 
 ## Unit tests without Docker
 
