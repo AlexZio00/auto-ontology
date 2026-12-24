@@ -18,18 +18,25 @@ request.
 
 The router (see ``router.py``) allows one in-flight stream *per
 conversation* rather than one globally, so any number of conversations may
-run concurrently. The pool keeps ``CHAT_WARM_WORKERS`` of them warm (two
-unless set): that many questions asked at once each find a prewarmed
-worker, and any beyond that pay a cold start (``acquire()`` spawns a fresh
-subprocess on demand) — there is no cap on how many can run at once, only
-on how many spares wait between questions.
+run concurrently. The pool keeps ``CHAT_WARM_WORKERS`` of them warm (see
+``warm_worker_count`` for the default): that many questions asked at once
+each find a prewarmed worker, and any beyond that pay a cold start
+(``acquire()`` starts a fresh subprocess on demand) — there is no cap on how
+many can run at once, only on how many spares wait between questions.
+
+On Linux the workers are forked from one process that has loaded the agent
+(see ``worker_start_method``), so they share what it loaded instead of each
+holding a copy, and a cold start is a fork and a few connections, not the
+imports.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import multiprocessing as mp
 import os
+import sys
 import threading
 import time
 from queue import Empty
@@ -57,33 +64,122 @@ _QUEUE_POLL_S = 0.25
 # Grace window between SIGTERM and SIGKILL.
 _TERMINATE_GRACE_S = 1.0
 
-# Idle workers the pool keeps ready. With one, a question asked while another
-# was running waited for a cold start: measured at about 2.6s for the process
-# alone and 3.4-4.3s for the question, on 11 of 50 questions asked four at a
-# time. A worker holds roughly 400 MB once warm, which is what each one more
-# costs; set ``CHAT_WARM_WORKERS`` to how many questions usually overlap.
-_DEFAULT_WARM_WORKERS = 2
+# Idle workers the pool keeps ready, when ``CHAT_WARM_WORKERS`` does not say.
+#
+# A question asked while every idle worker is taken waits for a new one. When
+# each worker loads the agent itself (``spawn``) that is about 2.6s for the
+# process and 3.4-4.3s for the question: with one idle worker, 6 to 11 of 50
+# questions asked four at a time; with two, 2 or 3. So two are kept, at about
+# 230 MB each that no other process shares.
+#
+# Forked from the process that has loaded the agent, a new worker is ready in
+# about 0.1s, and none of those 50 questions took over 1s with one idle
+# worker. One more would be about 60 MB once it has answered questions, for a
+# few tenths of a second on a question that overlaps another. So one is kept.
+_DEFAULT_WARM_WORKERS_SPAWNED = 2
+_DEFAULT_WARM_WORKERS_FORKED = 1
 _MAX_WARM_WORKERS = 32
 
 
+def _default_warm_workers() -> int:
+    if worker_start_method() == "forkserver":
+        return _DEFAULT_WARM_WORKERS_FORKED
+    return _DEFAULT_WARM_WORKERS_SPAWNED
+
+
 def warm_worker_count() -> int:
-    """``CHAT_WARM_WORKERS`` as a count, or the default when unset or unusable."""
+    """``CHAT_WARM_WORKERS`` as a count, or the default when unset or unusable.
+
+    The default is one when workers are forked and two when each is started
+    with ``spawn``: see the comment on the two constants.
+    """
     raw = os.environ.get("CHAT_WARM_WORKERS", "").strip()
     if not raw:
-        return _DEFAULT_WARM_WORKERS
+        return _default_warm_workers()
     try:
         count = int(raw)
     except ValueError:
         count = 0
     if 1 <= count <= _MAX_WARM_WORKERS:
         return count
+    default = _default_warm_workers()
     logger.warning(
         "CHAT_WARM_WORKERS=%r is not a whole number from 1 to %d; keeping %d",
         raw,
         _MAX_WARM_WORKERS,
-        _DEFAULT_WARM_WORKERS,
+        default,
     )
-    return _DEFAULT_WARM_WORKERS
+    return default
+
+
+#: Imported by the process the workers are forked from (see ``_context``).
+_PRELOAD_MODULE = "auto_ontology.server.chat.worker_preload"
+
+# After a worker could not be started from the fork server, how long the
+# workers that follow are started with ``spawn``, as on a platform that has no
+# fork server: chat has no other way to answer, and a start that fails costs
+# the whole wait for it. Then the fork server is tried again, so one bad
+# moment does not leave every later worker loading the agent for itself.
+_FORK_SERVER_RETRY_S = 60.0
+_spawn_until = 0.0  # on the clock of ``time.monotonic``
+
+
+def worker_start_method() -> str:
+    """How a worker process is started: ``forkserver`` or ``spawn``.
+
+    ``forkserver`` on Linux unless ``CHAT_WORKER_START=spawn``. The agent's
+    imports are about 230 MB that no process shares with another when each
+    worker loads them itself. Forked from one process that has loaded them,
+    the workers share those pages with it and with each other, and start
+    without importing anything: measured at 0.1s to ready against about 3s.
+
+    That process is one more to hold, so one worker takes as much this way
+    as with ``spawn``. What it saves is every worker after the first, by about
+    170 MB each, and the wait for one: which is why one idle worker is enough
+    here (see ``warm_worker_count``).
+
+    Linux only by default: a process that has loaded macOS system frameworks
+    is not safe to fork, and Windows cannot fork.
+    """
+    return _start_method(
+        os.environ.get("CHAT_WORKER_START", "").strip().lower(),
+        sys.platform,
+        "forkserver" in mp.get_all_start_methods(),
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _start_method(wanted: str, platform: str, available: bool) -> str:
+    """``worker_start_method`` for one setting, which it warns about once."""
+    if wanted == "spawn":
+        return "spawn"
+    if wanted == "forkserver":
+        if available:
+            return "forkserver"
+        logger.warning(
+            "CHAT_WORKER_START=forkserver is not available on this platform; "
+            "starting chat workers with spawn"
+        )
+        return "spawn"
+    if wanted:
+        logger.warning(
+            "CHAT_WORKER_START=%r is neither forkserver nor spawn; using the default",
+            wanted,
+        )
+    return "forkserver" if platform == "linux" and available else "spawn"
+
+
+def _context() -> Any:
+    """The multiprocessing context a worker and its queues are made in."""
+    if worker_start_method() == "spawn" or time.monotonic() < _spawn_until:
+        return mp.get_context("spawn")
+    context = mp.get_context("forkserver")
+    # Takes effect when the fork server starts, with the first worker. It is
+    # one more process, started the way ``spawn`` starts one: single-threaded
+    # and holding no connection, so forking it is safe where forking this
+    # server is not.
+    context.set_forkserver_preload([_PRELOAD_MODULE])
+    return context
 
 
 def _worker_loop(
@@ -278,18 +374,41 @@ class PrewarmedWorker:
     generation: int = 0
 
     def __init__(self) -> None:
-        self._ctx = mp.get_context("spawn")
-        self._in_q: "mp.Queue[tuple[str, Any]]" = self._ctx.Queue()
-        self._out_q: "mp.Queue[tuple[str, Any]]" = self._ctx.Queue()
-        self._proc = self._ctx.Process(
+        # Set by ``drain_until_ready`` when the subprocess reports an init
+        # error or exits before sending READY; ``events()`` raises it.
+        self._startup_error: str | None = None
+        context = _context()
+        self._make(context)
+        try:
+            self._proc.start()
+        except (OSError, EOFError):
+            if context.get_start_method() != "forkserver":
+                raise
+            # No fork server to start from: it could not be started (no
+            # writable temporary directory for its socket, say) or it died
+            # with this request in hand.
+            global _spawn_until
+            _spawn_until = time.monotonic() + _FORK_SERVER_RETRY_S
+            logger.warning(
+                "Could not start a chat worker from the fork server; starting "
+                "this one and those of the next %.0fs with spawn, which takes "
+                "about 230 MB a worker and 3s a start",
+                _FORK_SERVER_RETRY_S,
+                exc_info=True,
+            )
+            self._make(mp.get_context("spawn"))
+            self._proc.start()
+
+    def _make(self, context: Any) -> None:
+        """Make the queues and the process, not yet started, in *context*."""
+        self._ctx = context
+        self._in_q: "mp.Queue[tuple[str, Any]]" = context.Queue()
+        self._out_q: "mp.Queue[tuple[str, Any]]" = context.Queue()
+        self._proc = context.Process(
             target=_worker_loop,
             args=(self._in_q, self._out_q),
             daemon=True,
         )
-        # Set by ``drain_until_ready`` when the subprocess reports an init
-        # error or exits before sending READY; ``events()`` raises it.
-        self._startup_error: str | None = None
-        self._proc.start()
 
     def is_alive(self) -> bool:
         return self._proc.is_alive()
@@ -584,7 +703,8 @@ class WarmPool:
     def refresh(self) -> None:
         """Replace the idle workers; a busy one is dropped when it is returned."""
         for worker in self._drop_generation():
-            worker.kill()
+            # Not waited for: the caller is a request that saved a connection.
+            self._discard(worker)
         self._top_up()
 
     def shutdown(self) -> None:

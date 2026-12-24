@@ -550,6 +550,9 @@ def test_a_refresh_stops_a_worker_that_is_still_starting(
 
     with caplog.at_level("ERROR", logger=worker_module.__name__):
         pool.refresh()
+        # Stopped off the caller's thread, at once all the same.
+        while importing.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert not importing.is_alive()
         for thread in threads:
             thread.join(5)
@@ -602,10 +605,25 @@ def test_shutdown_leaves_no_worker_behind(monkeypatch: MonkeyPatch) -> None:
 
 
 def test_warm_worker_count(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("CHAT_WORKER_START", "spawn")
     monkeypatch.delenv("CHAT_WARM_WORKERS", raising=False)
-    assert worker_module.warm_worker_count() == worker_module._DEFAULT_WARM_WORKERS
+    assert worker_module.warm_worker_count() == 2
     monkeypatch.setenv("CHAT_WARM_WORKERS", "4")
     assert worker_module.warm_worker_count() == 4
     for unusable in ("0", "-1", "many", "1.5", "1000"):
         monkeypatch.setenv("CHAT_WARM_WORKERS", unusable)
-        assert worker_module.warm_worker_count() == worker_module._DEFAULT_WARM_WORKERS
+        assert worker_module.warm_worker_count() == 2
+
+
+def test_one_worker_waits_when_a_new_one_is_a_fork_away(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """A forked worker is ready in a tenth of a second, so a second idle one
+    would hold its memory for nothing."""
+    monkeypatch.delenv("CHAT_WARM_WORKERS", raising=False)
+    monkeypatch.setattr(worker_module, "worker_start_method", lambda: "forkserver")
+    assert worker_module.warm_worker_count() == 1
+    monkeypatch.setenv("CHAT_WARM_WORKERS", "3")
+    assert worker_module.warm_worker_count() == 3
+    monkeypatch.setenv("CHAT_WARM_WORKERS", "none")
+    assert worker_module.warm_worker_count() == 1
