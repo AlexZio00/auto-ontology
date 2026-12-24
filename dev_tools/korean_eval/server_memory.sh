@@ -15,7 +15,19 @@
 
 set -uo pipefail
 
-server="${1:-$(pgrep -f 'python[0-9.]* -m auto_ontology\.server' | head -1)}"
+# The fork server and the workers are forked from the server and carry its
+# command line: the server is the match whose parent is not one. A launcher
+# such as "uv run python -m ..." is no match: it does not begin with Python.
+find_server() {
+  local pid parent
+  for pid in $(pgrep -f '^[^ ]*python[0-9.]* -m auto_ontology\.server'); do
+    parent=$(ps -o ppid= -p "$pid" | tr -d ' ')
+    tr '\0' ' ' < "/proc/$parent/cmdline" 2>/dev/null |
+      grep -q '^[^ ]*python[0-9.]* -m auto_ontology\.server' || { echo "$pid"; return; }
+  done
+}
+
+server="${1:-$(find_server)}"
 if [ -z "$server" ] || [ ! -r "/proc/$server/smaps_rollup" ]; then
   echo "No running server found (python -m auto_ontology.server); pass its pid." >&2
   exit 1
@@ -36,7 +48,10 @@ for pid in $server $children $grandchildren; do
   case "$command" in
     *resource_tracker*) kind="tracker" ;;
     *spawn_main*) kind="worker" ;;
-    *forkserver*) if [ "$parent" = "$server" ]; then kind="fork-server"; else kind="worker"; fi ;;
+    *forkserver* | *auto_ontology.server*)
+      if [ "$pid" = "$server" ]; then kind="server"
+      elif [ "$parent" = "$server" ]; then kind="fork-server"
+      else kind="worker"; fi ;;
     *) if [ "$pid" = "$server" ]; then kind="server"; else kind="other"; fi ;;
   esac
   read -r pss private < <(awk '
