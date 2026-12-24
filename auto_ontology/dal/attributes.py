@@ -367,6 +367,38 @@ def fetch_attr_sample_values(attr_ids: list[str]) -> dict[str, list[str]]:
     return result
 
 
+def fetch_owning_column_descriptions(
+    attr_ids: list[str],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """What the columns that own *attr_ids* say themselves.
+
+    ``description`` and ``data_type`` by ``(attribute id, table id)``, for each
+    owning column with a description of its own. An attribute several tables
+    share has one entry a table, so that one table's text is not shown for
+    another's column, and a column that only references the attribute has none.
+    """
+    if not attr_ids:
+        return {}
+    column = s.catalog_column
+    link = s.column__has_attribute
+    rows = store().query_read(
+        select(
+            link.c.attribute_id,
+            column.c.table_id,
+            column.c.description,
+            column.c.data_type,
+        )
+        .select_from(link.join(column, column.c.id == link.c.column_id))
+        .where(
+            link.c.attribute_id.in_(attr_ids),
+            func.trim(func.coalesce(column.c.description, "")) != "",
+        )
+        .order_by(column.c.id.desc())
+    )
+    # Descending, so that the lowest id is the one that stays.
+    return {(str(r["attribute_id"]), str(r["table_id"])): r for r in rows}
+
+
 def fetch_attr_column_contexts(
     attr_ids: list[str],
     *,

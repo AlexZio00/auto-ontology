@@ -1706,6 +1706,29 @@ def test_semantic_fk_ends_name_the_owning_column(describable) -> None:
     }
 
 
+def test_owning_column_descriptions_leave_out_referencing_columns(describable) -> None:
+    owner = describable.columns["customers.id"]
+    referrer = describable.columns["orders.customer_id"]
+    attribute = describable.attributes["customer-id"]
+
+    def describe(column_id: str, text: str) -> None:
+        store().query_write(
+            s.catalog_column.update()
+            .where(s.catalog_column.c.id == column_id)
+            .values(description=text)
+        )
+
+    describe(owner, " ")
+    describe(referrer, "Who ordered.")
+    assert a.fetch_owning_column_descriptions([attribute]) == {}
+
+    describe(owner, "Number of the customer.")
+    ((key, row),) = a.fetch_owning_column_descriptions([attribute]).items()
+    assert key == (attribute, describable.tables["customers"])
+    assert row["description"] == "Number of the customer."
+    assert a.fetch_owning_column_descriptions([]) == {}
+
+
 def test_storing_attribute_descriptions_keeps_a_curated_one(describable) -> None:
     _describe(describable, "name", "Curated")
 
