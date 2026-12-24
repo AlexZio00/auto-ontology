@@ -13,6 +13,7 @@ from sqlglot import exp
 
 from auto_ontology.retrieval.text_to_sql.chat_sql import execute_chat_sql
 from auto_ontology.connectors.base import SQLDatabase
+from auto_ontology.utils.json_text import dump_json
 
 logger = logging.getLogger(__name__)
 
@@ -184,13 +185,13 @@ def _records_json(df: Any) -> str:
     ``to_json`` writes a fixed number of decimals: its default of 10 turns a
     rate like 3.2e-11 into 0.0, and its maximum of 15 pads 123456.7 out to
     123456.700000000012. So write 15, read the text back, and let
-    ``json.dumps`` print each of those values the short way.
+    ``dump_json`` print each of those values the short way.
     """
     text = df.to_json(
         orient="records", date_format="iso", default_handler=str, double_precision=15
     )
     try:
-        return json.dumps(json.loads(text), separators=(",", ":"), allow_nan=False)
+        return dump_json(json.loads(text), separators=(",", ":"), allow_nan=False)
     except ValueError:
         # A value pandas rounded past the largest double reads back as inf,
         # which has no JSON spelling; keep pandas' own text then.
