@@ -424,9 +424,11 @@ def main() -> None:
     print("Building", flush=True)
     databases = list(dict.fromkeys(q["db"] for q in questions))
     with ThreadPoolExecutor(args.builds) as pool:
-        jobs = [pool.submit(v.build, db) for db in databases for v in versions]
-        for job in jobs:
-            job.result()
+        # The first build of a store creates its vector tables, so it runs alone.
+        for part in (databases[:1], databases[1:]):
+            jobs = [pool.submit(v.build, db) for db in part for v in versions]
+            for job in jobs:
+                job.result()
 
     print("Asking", flush=True)
     results: list[list[dict[str, bool]]] = [[], []]
