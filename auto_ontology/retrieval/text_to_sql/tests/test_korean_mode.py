@@ -260,6 +260,39 @@ def test_numbers_touching_hangul_that_are_not_measures(korean: None) -> None:
     assert contradicted_numbers("총17,999건은 전체의 45%입니다.", rows) == []
 
 
+@pytest.mark.parametrize("word", ["결제", "실제", "어제"])
+def test_a_word_ending_in_je_does_not_hide_the_number_after_it(
+    monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    assert contradicted_numbers(f"{word} 587건입니다.", [{"건수": 17999}]) == ["587"]
+
+
+def test_ordinals_dates_and_month_lists_stay_unchecked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    rows = [{"건수": 17999}]
+    for answer in ("제20공장입니다.", "(제 20조)", "2024.12월 기준", "1,2월 합계"):
+        assert contradicted_numbers(answer, rows) == [], answer
+
+
+def test_a_long_day_count_is_read_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It was cut to "1,8", which no row holds, so a right answer was rewritten."""
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    assert contradicted_numbers("총 1,845일입니다.", [{"일수": 1845}]) == []
+    assert contradicted_numbers("총 1,845일입니다.", [{"일수": 33}]) == ["1,845"]
+
+
+def test_amounts_in_thousand_won_are_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    rows = [{"매출": 5_000_000}]
+    assert contradicted_numbers("매출은 5,000천원입니다.", rows) == []
+    assert contradicted_numbers("매출은 5,000천 원입니다.", rows) == []
+
+
 def test_fallback_answers(english: None, monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [{"고객": "가"}, {"고객": "나"}]
     assert deterministic_answer([]) == "The executed query returned no matching rows."
