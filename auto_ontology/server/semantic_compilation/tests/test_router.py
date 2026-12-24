@@ -76,3 +76,20 @@ def test_reset_proxy_runs_outside_the_event_loop(
     assert resp.status_code == 202
     assert resp.json() == {"status": "accepted"}
     assert worker_calls == ["sales"]
+
+
+def test_calculated_does_not_ask_the_ingestion_service(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat page waits for this, and the service can take 10 s to answer."""
+
+    def busy() -> bool:
+        raise AssertionError("asked the ingestion service")
+
+    monkeypatch.setattr(module, "is_semantic_compilation_running", busy)
+    monkeypatch.setattr(module, "semantic_layer_calculated", lambda: True)
+
+    resp = client.get("/api/semantic-compilation/calculated")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"calculated": True}

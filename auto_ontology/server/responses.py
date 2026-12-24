@@ -204,6 +204,10 @@ class HealthResponse(_Payload):
     migrations: dict[str, str]
 
 
+class SemanticCalculatedResponse(_Payload):
+    calculated: bool
+
+
 class SemanticStatusResponse(_Payload):
     calculated: bool
     running: bool

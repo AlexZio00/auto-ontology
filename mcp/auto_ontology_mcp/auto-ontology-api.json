@@ -6610,6 +6610,42 @@
         "x-auto-ontology-proxied": true
       }
     },
+    "/api/semantic-compilation/calculated": {
+      "get": {
+        "description": "Whether the semantic layer has been calculated (any Term exists). The chat\npage uses this to gate the conversation area when the layer is missing.",
+        "operationId": "get_api_semantic_compilation_calculated",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCalculatedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No authenticated caller could be resolved"
+          },
+          "403": {
+            "description": "The caller lacks the required permission"
+          }
+        },
+        "summary": "Whether the semantic layer has been calculated (any Term exists).",
+        "tags": ["semantic-compilation"],
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-auto-ontology-source": "frontend/app/api/semantic-compilation/calculated/route.ts",
+        "x-auto-ontology-permissions": {
+          "chat": ["use"]
+        },
+        "x-auto-ontology-proxied": true
+      }
+    },
     "/api/semantic-compilation/reset": {
       "post": {
         "description": "semanticCompilationApi.reset — delete the compiled semantic layer. Scoped to\none database when `database_name` is given, every database otherwise.\nDestructive, so it sits behind `manage` rather than the `read` tier that\nmay view the toggle.",
@@ -12937,6 +12973,18 @@
         },
         "required": ["id"],
         "title": "SchemaSummary",
+        "type": "object"
+      },
+      "SemanticCalculatedResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "calculated": {
+            "title": "Calculated",
+            "type": "boolean"
+          }
+        },
+        "required": ["calculated"],
+        "title": "SemanticCalculatedResponse",
         "type": "object"
       },
       "SemanticExplorationGraph": {

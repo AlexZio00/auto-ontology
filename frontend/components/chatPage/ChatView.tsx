@@ -89,7 +89,7 @@ export const ChatView = () => {
 		void loadSidebar();
 
 		semanticCompilationApi
-			.getStatus()
+			.getCalculated()
 			.then((res) => {
 				if (!cancelled) setSemanticReady(res.calculated);
 			})
