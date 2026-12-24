@@ -74,6 +74,15 @@ verbatim, in whatever language they are written."""
 COLUMN_DESCRIPTION_PROMPT_SUFFIX = """
 - Write each description in Korean, in the business terms a Korean company would use."""
 
+# Only for columns described from their name and samples. Korean has a specialist
+# term for each case of a general English word (left, closed, party), and picking
+# one hides the others from every later question.
+COLUMN_BREADTH_PROMPT_SUFFIX = """
+- Translate the name's own words into plain Korean. A specialist term is often \
+narrower than the English word: use one only when the name or the samples say exactly \
+that. Add no parentheses and no guessed cases. Still answer in a full sentence, also \
+for a name that is already Korean, and for a code say what its values tell apart."""
+
 SQL_ATTRIBUTE_PROMPT_SUFFIX = """
 
 Language: Korean (한국어). Write every metric name, description and example \

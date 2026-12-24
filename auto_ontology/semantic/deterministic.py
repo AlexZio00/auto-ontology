@@ -149,6 +149,8 @@ def _describe_column_batch(
         _DESCRIPTION_SYSTEM,
         "Columns:\n" + "\n".join(lines),
         [c.get("name", "") for c in columns if c.get("name")],
+        korean_suffix=korean.COLUMN_DESCRIPTION_PROMPT_SUFFIX
+        + korean.COLUMN_BREADTH_PROMPT_SUFFIX,
     )
 
 
@@ -156,8 +158,11 @@ def describe_columns(
     system_prompt: str,
     prompt: str,
     requested_names: list[str],
+    korean_suffix: str = korean.COLUMN_DESCRIPTION_PROMPT_SUFFIX,
 ) -> dict[str, str]:
     """Run one column-description prompt and key its answers by column name.
+
+    *korean_suffix* is added to the system prompt in Korean mode only.
 
     Returns a ``{column_name: description}`` map; empty when the call fails.
     """
@@ -166,8 +171,7 @@ def describe_columns(
             get_llm_client(temperature=0.0),
             [
                 SystemMessage(
-                    content=system_prompt
-                    + korean.language_suffix(korean.COLUMN_DESCRIPTION_PROMPT_SUFFIX)
+                    content=system_prompt + korean.language_suffix(korean_suffix)
                 ),
                 HumanMessage(content=prompt),
             ],

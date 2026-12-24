@@ -287,6 +287,7 @@ def test_column_description_prompt_language(
         _describe_column_batch([{"name": "CUST_NM", "data_type": "varchar"}], {})
 
     assert ("Write each description in Korean" in captured[0][0].content) is expected
+    assert ("no guessed cases" in captured[0][0].content) is expected
 
 
 @pytest.mark.usefixtures("ko")
