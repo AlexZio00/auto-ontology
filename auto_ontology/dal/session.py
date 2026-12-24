@@ -133,9 +133,15 @@ def get_engine() -> Engine:
             # theirs explicitly -- Prisma through `?schema=frontend` in its own
             # URL, langchain_postgres through the `vdb` it is handed. Neither
             # goes through this engine.
+            #
+            # JIT is off because every statement here is short. Postgres decides
+            # to compile from the planner's cost, which it guesses high for a
+            # table it holds no statistics on yet, as every small catalog's are:
+            # the data graph of 14 tables spent over 0.4 s of a 0.42 s query
+            # compiling it.
             connect_args={
                 "connect_timeout": 3,
-                "options": "-c search_path=public",
+                "options": "-c search_path=public -c jit=off",
             },
             future=True,
         )
@@ -218,6 +224,18 @@ def store() -> StoreConn:
     """Return the active transaction, or an autocommitting handle."""
     active = _active.get()
     return active if active is not None else StoreConn()
+
+
+def query_on_its_own(
+    statement: Any, parameters: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Run one autocommitted read on a pooled connection of its own.
+
+    Never part of an open :func:`write_transaction`, unlike :func:`store`: a
+    best-effort read whose table may not exist yet must be able to fail
+    without aborting the caller's transaction.
+    """
+    return StoreConn().query_read(statement, parameters)
 
 
 def in_write_transaction() -> bool:

@@ -5,7 +5,7 @@
 """Read instance-wide settings from the frontend's ``configurations`` table.
 
 The frontend owns that key/value table through Prisma; the Python services read
-it directly with psycopg so they can gate behaviour without a frontend
+it directly, on the DAL's pooled connections, so they can gate behaviour without a frontend
 round-trip. Flag values are the strings ``"true"`` / ``"false"``; numeric
 settings are stored as decimal integer strings.
 
@@ -24,9 +24,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import psycopg
-
-from auto_ontology.infra.postgres import FRONTEND_SCHEMA, get_postgres_connection_string
+from auto_ontology.dal.session import query_on_its_own
+from auto_ontology.infra.postgres import FRONTEND_SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -169,14 +168,17 @@ MAX_SQL_QUERY_TIMEOUT_SECONDS = 3600
 
 
 def _read_configuration_row(key: str) -> tuple[object, ...] | None:
-    """Return the ``(value,)`` row for *key*, or ``None`` if it is absent."""
-    with psycopg.connect(get_postgres_connection_string(), connect_timeout=3) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT value FROM {FRONTEND_SCHEMA}.configurations WHERE key = %s",
-                (key,),
-            )
-            return cur.fetchone()
+    """Return the ``(value,)`` row for *key*, or ``None`` if it is absent.
+
+    Read from the store every time, so a change in Settings applies at once,
+    but on a pooled connection: opening one for each read was most of its cost,
+    and a question reads several settings.
+    """
+    rows = query_on_its_own(
+        f"SELECT value FROM {FRONTEND_SCHEMA}.configurations WHERE key = :key",
+        {"key": key},
+    )
+    return (rows[0]["value"],) if rows else None
 
 
 def read_configuration_flag(key: str, *, default: bool) -> bool:

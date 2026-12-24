@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import logging
 
-import psycopg
-from psycopg.rows import dict_row
-
-from auto_ontology.infra.postgres import FRONTEND_SCHEMA, get_postgres_connection_string
+from auto_ontology.dal.session import query_on_its_own
+from auto_ontology.infra.postgres import FRONTEND_SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -28,14 +26,9 @@ def fetch_acronyms() -> list[dict[str, str]]:
     Shape matches the ``acronyms`` field of the text-to-SQL payload.
     """
     try:
-        with psycopg.connect(
-            get_postgres_connection_string(), connect_timeout=3
-        ) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    f"SELECT name, description FROM {FRONTEND_SCHEMA}.acronyms ORDER BY created_at"
-                )
-                return [dict(row) for row in cur.fetchall()]
+        return query_on_its_own(
+            f"SELECT name, description FROM {FRONTEND_SCHEMA}.acronyms ORDER BY created_at"
+        )
     except Exception:
         # Settings are best-effort: a DB hiccup here must not break chat.
         logger.exception("Failed to fetch acronyms; continuing with empty list")
@@ -49,15 +42,10 @@ def fetch_custom_prompts() -> str:
     (see ``auto_ontology.retrieval.text_to_sql.main._build_state``).
     """
     try:
-        with psycopg.connect(
-            get_postgres_connection_string(), connect_timeout=3
-        ) as conn:
-            with conn.cursor() as cur:
-                cur.execute(f"SELECT content FROM {FRONTEND_SCHEMA}.prompts")
-                rows = cur.fetchall()
+        rows = query_on_its_own(f"SELECT content FROM {FRONTEND_SCHEMA}.prompts")
     except Exception:
         logger.exception("Failed to fetch custom prompts; continuing with empty string")
         return ""
 
-    contents = [row[0] for row in rows if row[0]]
+    contents = [row["content"] for row in rows if row["content"]]
     return "\n\n".join(contents)
