@@ -21,7 +21,10 @@ context, so label extraction keeps reading only ``창고코드``.
 
 A column is left alone whenever the group is not certain: values outside every
 group, or several groups that fit equally well (``01``/``02`` codes occur in
-almost every group). A wrong decoding is worse than none.
+almost every group). So is a column holding a code the table names in more than
+one way, as a table with a row per language or company does. Of groups that
+fit equally well, one in the column's own schema goes before one elsewhere. A wrong decoding is worse than
+none.
 
 Ingest keeps a description that is already stored, so the decoding lands on a
 column's first ingest; a catalog ingested earlier needs its data layer reset
@@ -40,6 +43,11 @@ if TYPE_CHECKING:
     from auto_ontology.connectors.base import SQLDatabase
 
 logger = logging.getLogger(__name__)
+
+#: ``(schema, table, group)`` of one group in a code table.
+GroupKey = tuple[str, str, str]
+#: ``{code: name}``, with ``None`` for a code that has several names.
+Codes = dict[str, str | None]
 
 SEPARATOR = " — "
 MARKER = "공통코드 "
@@ -148,9 +156,9 @@ def _qualified(schema: str, table: str, dialect: str) -> str:
 
 def read_code_groups(
     connector: SQLDatabase, code_tables: list[dict[str, str]]
-) -> dict[tuple[str, str], dict[str, str]]:
-    """``{(table, group): {code: name}}`` from every code table found."""
-    groups: dict[tuple[str, str], dict[str, str]] = {}
+) -> dict[GroupKey, Codes]:
+    """Every group of every code table found, with its codes."""
+    groups: dict[GroupKey, Codes] = {}
     dialect = connector.dialect
     for spec in code_tables:
         sql = (
@@ -168,9 +176,10 @@ def read_code_groups(
         for row in rows.itertuples(index=False):
             if row.g is None or row.c is None or row.n is None:
                 continue
-            groups.setdefault((spec["table"], str(row.g).strip()), {})[
-                str(row.c).strip()
-            ] = str(row.n).strip()
+            key = (spec["schema"], spec["table"], str(row.g).strip())
+            codes = groups.setdefault(key, {})
+            code, name = str(row.c).strip(), str(row.n).strip()
+            codes[code] = name if codes.get(code, name) == name else None
     return groups
 
 
@@ -181,20 +190,22 @@ def _tokens(text: str) -> set[str]:
 def choose_group(
     column_name: str,
     values: set[str],
-    groups: dict[tuple[str, str], dict[str, str]],
-) -> tuple[str, str] | None:
-    """The one group that holds every value, or ``None`` when that is unclear."""
+    groups: dict[GroupKey, Codes],
+    schema: str,
+) -> GroupKey | None:
+    """The one group that holds every value, or ``None`` when that is unclear.
+
+    Among several, a group the column is named after goes first, then one in
+    *schema*, the column's own.
+    """
     if not values:
         return None
     covering = [key for key, codes in groups.items() if values <= codes.keys()]
-    if len(covering) == 1:
-        return covering[0]
     if len(covering) > 1:
         wanted = _tokens(column_name)
-        named = [key for key in covering if _tokens(key[1]) & wanted]
-        if len(named) == 1:
-            return named[0]
-    return None
+        covering = [key for key in covering if _tokens(key[2]) & wanted] or covering
+        covering = [key for key in covering if key[0] == schema] or covering
+    return covering[0] if len(covering) == 1 else None
 
 
 def _is_code_column(name: str, data_type: Any, description: Any) -> bool:
@@ -224,12 +235,13 @@ def _distinct_values(
     return values if 0 < len(values) <= _MAX_DISTINCT else None
 
 
-def describe(group: tuple[str, str], codes: dict[str, str], group_column: str) -> str:
+def describe(group: GroupKey, codes: Codes, group_column: str) -> str:
     """``공통코드 WH: WH01=이천 물류센터, … (tb_comm_cd.grp_cd = 'WH')``."""
-    table, name = group
-    shown = sorted(codes.items())[:_MAX_SHOWN]
+    _, table, name = group
+    named = {code: label for code, label in codes.items() if label is not None}
+    shown = sorted(named.items())[:_MAX_SHOWN]
     pairs = ", ".join(f"{code}={label}" for code, label in shown)
-    more = f" 외 {len(codes) - len(shown)}개" if len(codes) > len(shown) else ""
+    more = f" 외 {len(named) - len(shown)}개" if len(named) > len(shown) else ""
     return f"{MARKER}{name}: {pairs}{more} ({table}.{group_column} = '{name}')"
 
 
@@ -243,8 +255,9 @@ def annotate_common_codes(
     groups = read_code_groups(connector, code_tables)
     if not groups:
         return columns
-    group_column = {spec["table"]: spec["group"] for spec in code_tables}
-    code_table_names = {spec["table"] for spec in code_tables}
+    group_column = {
+        (spec["schema"], spec["table"]): spec["group"] for spec in code_tables
+    }
 
     out = columns.copy()
     if "description" not in out.columns:
@@ -252,19 +265,20 @@ def annotate_common_codes(
     out["description"] = out["description"].astype("object")
     decoded = 0
     for index, row in out.iterrows():
-        table, column = str(row["table_name"]), str(row["column_name"])
+        schema, table = str(row["table_schema"]), str(row["table_name"])
+        column = str(row["column_name"])
         description = row["description"] if pd.notna(row["description"]) else None
-        if table in code_table_names or SEPARATOR + MARKER in (description or ""):
+        if (schema, table) in group_column or SEPARATOR + MARKER in (description or ""):
             continue
         if not _is_code_column(column, row.get("data_type"), description):
             continue
-        values = _distinct_values(connector, str(row["table_schema"]), table, column)
+        values = _distinct_values(connector, schema, table, column)
         if values is None:
             continue
-        group = choose_group(column, values, groups)
-        if group is None:
+        group = choose_group(column, values, groups, schema)
+        if group is None or any(groups[group][value] is None for value in values):
             continue
-        note = describe(group, groups[group], group_column[group[0]])
+        note = describe(group, groups[group], group_column[group[:2]])
         out.at[index, "description"] = (
             f"{description}{SEPARATOR}{note}" if description else note
         )
