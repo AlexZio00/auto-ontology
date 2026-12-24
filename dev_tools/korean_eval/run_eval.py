@@ -130,6 +130,12 @@ def results_match(
     order_matters: bool,
     match_columns: list[int] | None = None,
 ) -> bool:
+    """Whether *pred* holds the rows of *gold*, in any column order.
+
+    Each gold column is matched to a predicted one, and the matched columns have
+    to agree row by row: the right names beside each other's amounts is a wrong
+    answer, although every column on its own holds the right values.
+    """
     if len(gold) != len(pred):
         return False
     if not gold:
@@ -140,23 +146,21 @@ def results_match(
         [_norm(r[i]) for r in pred] for i in range(len(pred[0]) if pred else 0)
     ]
 
-    def same(a: list, b: list) -> bool:
+    def same(chosen: list[int]) -> bool:
+        a = list(zip(*gold_cols[: len(chosen)]))
+        b = list(zip(*(pred_cols[j] for j in chosen)))
         return a == b if order_matters else Counter(a) == Counter(b)
 
-    used: set[int] = set()
-    for gcol in gold_cols:
-        hit = next(
-            (
-                j
-                for j, pcol in enumerate(pred_cols)
-                if j not in used and same(gcol, pcol)
-            ),
-            None,
-        )
-        if hit is None:
-            return False
-        used.add(hit)
-    return True
+    def match(chosen: list[int]) -> bool:
+        if len(chosen) == len(gold_cols):
+            return True
+        # Of equal columns one stands for all: a pivot can hold many of only 0.
+        free = {
+            tuple(pred_cols[j]): j for j in range(len(pred_cols)) if j not in chosen
+        }
+        return any(same([*chosen, j]) and match([*chosen, j]) for j in free.values())
+
+    return match([])
 
 
 # ---------------------------------------------------------------------------
