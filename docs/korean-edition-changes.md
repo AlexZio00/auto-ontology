@@ -75,6 +75,7 @@ License 2.0 asks, these are the files this edition modified or added.
 - `auto_ontology/semantic/tests/test_unmatched_fks.py`
 - `auto_ontology/semantic/unmatched_fks.py`
 - `auto_ontology/semantic/visit_enter.py`
+- `auto_ontology/server/__main__.py`
 - `auto_ontology/server/chat/conversation_dal.py`
 - `auto_ontology/server/chat/helpers.py`
 - `auto_ontology/server/chat/router.py`
@@ -151,7 +152,9 @@ Workflows that publish NVIDIA images, charts and docs.
 - `auto_ontology/semantic/tests/test_korean_mode.py`
 - `auto_ontology/semantic/tests/test_visit_enter_korean_edition.py`
 - `auto_ontology/server/chat/tests/test_stream_slot.py`
+- `auto_ontology/server/chat/tests/test_worker_fork_server.py`
 - `auto_ontology/server/chat/tests/test_worker_start.py`
+- `auto_ontology/server/chat/worker_fork_server.py`
 - `auto_ontology/server/chat/worker_preload.py`
 - `auto_ontology/utils/json_text.py`
 - `auto_ontology/utils/korean_text.py`

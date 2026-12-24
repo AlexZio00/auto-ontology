@@ -133,9 +133,11 @@ def worker_start_method() -> str:
     the workers share those pages with it and with each other, and start
     without importing anything: measured at 0.1s to ready against about 3s.
 
-    That process is one more to hold, so one worker takes as much this way
-    as with ``spawn``. What it saves is every worker after the first, by about
-    170 MB each, and the wait for one: which is why one idle worker is enough
+    That process is one more to hold. Started as a new program it makes one
+    worker take as much this way as with ``spawn``; ``python -m
+    auto_ontology.server`` forks it from itself instead, which saves about
+    150 MB (see ``worker_fork_server``). Every worker after the first saves
+    about 170 MB, and the wait for one: which is why one idle worker is enough
     here (see ``warm_worker_count``).
 
     Linux only by default: a process that has loaded macOS system frameworks
@@ -174,10 +176,10 @@ def _context() -> Any:
     if worker_start_method() == "spawn" or time.monotonic() < _spawn_until:
         return mp.get_context("spawn")
     context = mp.get_context("forkserver")
-    # Takes effect when the fork server starts, with the first worker. It is
-    # one more process, started the way ``spawn`` starts one: single-threaded
-    # and holding no connection, so forking it is safe where forking this
-    # server is not.
+    # Takes effect when a fork server starts, with the first worker, unless
+    # ``worker_fork_server`` has forked one already. It is one more process,
+    # started the way ``spawn`` starts one: single-threaded and holding no
+    # connection, so forking it is safe where forking this server is not.
     context.set_forkserver_preload([_PRELOAD_MODULE])
     return context
 
