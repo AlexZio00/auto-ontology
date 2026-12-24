@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from auto_ontology.dal.terms import fetch_table_schema_map, fetch_terms_with_sqls
 from auto_ontology.semantic import korean
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.constants import SEMANTIC_SOURCE, SQL_ATTR_SOURCE_SQL
 from auto_ontology.server.sql_attributes.service import (
     SqlAttributeExpressionConflict,
@@ -749,7 +750,7 @@ def suggest_sql_attributes(database_name: str) -> int:
             created.append(attr_id)
         return created
 
-    with ThreadPoolExecutor(max_workers=_TERM_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=stage_workers(_TERM_WORKERS)) as pool:
         futures = {pool.submit(_process_term, row): row for row in term_rows}
         for future in as_completed(futures):
             try:

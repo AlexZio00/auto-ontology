@@ -19,6 +19,7 @@ from auto_ontology.infra.feature_flags import (
     is_flag_enabled,
 )
 from auto_ontology.semantic.cancellation import is_cancelled
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
 from auto_ontology.semantic.embed import SemanticEmbedder
 from auto_ontology.semantic.models import ProcessTableResult
@@ -101,7 +102,7 @@ class _OrderedCommitQueue:
 
         Giving up a turn used to mean waiting for it first, which holds a pool
         worker for as long as the tables ahead take — and the workers are few
-        (``_WORKERS``). Cancelling a backlog makes every queued table skip at
+        (:func:`stage_workers`). Cancelling a backlog makes every queued table skip at
         once, so that cost lands exactly when the point is to stop quickly.
 
         Recording the skip instead releases the worker immediately, and also
@@ -249,6 +250,7 @@ def compile_semantic_layer(
     # Set the first time a table is dropped, so the "we are cancelling" line is
     # logged once rather than once per table.
     cancel_logged = threading.Event()
+    workers = stage_workers(_WORKERS)
 
     def _process(
         table: dict, position: int, display_index: int
@@ -267,7 +269,7 @@ def compile_semantic_layer(
                 logger.info(
                     "Compilation cancelled — dropping the queued tables and "
                     "waiting for the up-to-%d already running to finish",
-                    _WORKERS,
+                    workers,
                 )
             commit_slot.skip_if_unused()
             return None
@@ -316,7 +318,7 @@ def compile_semantic_layer(
     if embedder is not None:
         embedder.vdb.create_index()
 
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
             pool.submit(_process, table, position, position + 1): table
             for position, table in enumerate(tables)

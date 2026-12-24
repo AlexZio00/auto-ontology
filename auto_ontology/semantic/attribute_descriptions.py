@@ -27,6 +27,7 @@ from auto_ontology.dal.attributes import (
     store_attribute_descriptions,
 )
 from auto_ontology.semantic.cancellation import is_cancelled
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.date_format import is_date_type
 from auto_ontology.semantic.deterministic import describe_columns
 from auto_ontology.utils.sample_values import stringify_sample_values
@@ -98,7 +99,8 @@ def describe_column_attributes(database_name: str) -> int:
             )
             return 0
 
-    with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(batches))) as pool:
+    workers = min(stage_workers(_MAX_WORKERS), len(batches))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         written = sum(pool.map(describe, batches))
     if is_cancelled():
         logger.info("describe_column_attributes: cancelled")

@@ -34,6 +34,7 @@ from auto_ontology.dal.term_families import (
     fetch_table_families,
 )
 from auto_ontology.semantic.cancellation import is_cancelled
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.embed import SemanticEmbedder
 from auto_ontology.semantic.fk_values import contains, is_value_search_ambiguous
 from auto_ontology.semantic.models import ExtensionParentSelection
@@ -325,7 +326,7 @@ def resolve_extension_tables(
             decisions[table["table_id"]] = picked.parent_table_id
             rationales[table["table_id"]] = picked.rationale.strip()
 
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=stage_workers(_WORKERS)) as pool:
         for future in as_completed(
             [pool.submit(_decide, table, shortlist) for table, shortlist in work]
         ):
