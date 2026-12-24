@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import dictionary from './ko.json';
 import { localize } from './localize.mjs';
 
 const ko = {
@@ -42,6 +45,14 @@ describe('localize', () => {
 	it('follows a translated label into the check that reads it', () => {
 		expect(run("const icon = label.startsWith('Save') ? 1 : 2;")).toBe(
 			'const icon = label.includes("저장") ? 1 : 2;',
+		);
+	});
+
+	it('keeps the server message that useChat compares with', () => {
+		const file = 'lib/useChat.ts';
+		const source = readFileSync(path.join(__dirname, '..', file), 'utf8');
+		expect(localize(source, file, dictionary)).toMatch(
+			/CONVERSATION_IN_PROGRESS = ['"]Conversation in progress['"]/,
 		);
 	});
 
