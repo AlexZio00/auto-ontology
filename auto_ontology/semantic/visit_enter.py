@@ -249,6 +249,13 @@ class _SamplingCircuitBreaker:
     The whole-table uniqueness check (``record_failure(..., uniqueness=True)``)
     keeps a third streak for the same reason: a successful sample or empty-column
     count must not clear its timeouts.
+
+    So does the distinct-value probe of a text column
+    (``record_failure(..., distinct=True)``), a scan of the whole column. A few
+    big tables whose probes time out would otherwise end the bounded samples of
+    every table after them, which the warehouse still answers in seconds. Only a
+    table whose probes all answered clears it: a probe of a column with many
+    values stops early, so one that answers says little about the next.
     """
 
     def __init__(self) -> None:
@@ -259,6 +266,8 @@ class _SamplingCircuitBreaker:
         self._count_tripped: set[str] = set()
         self._unique_failures: dict[str, int] = defaultdict(int)
         self._unique_tripped: set[str] = set()
+        self._distinct_failures: dict[str, int] = defaultdict(int)
+        self._distinct_tripped: set[str] = set()
 
     @staticmethod
     def _key(connector: "SQLDatabase") -> str:
@@ -289,6 +298,18 @@ class _SamplingCircuitBreaker:
         with self._lock:
             return self._key(connector) in self._unique_tripped
 
+    def distinct_is_open(self, connector: "SQLDatabase") -> bool:
+        with self._lock:
+            return self._key(connector) in self._distinct_tripped
+
+    def distinct_failures(self, connector: "SQLDatabase") -> int:
+        with self._lock:
+            return self._distinct_failures.get(self._key(connector), 0)
+
+    def record_distinct_success(self, connector: "SQLDatabase") -> None:
+        with self._lock:
+            self._distinct_failures.pop(self._key(connector), None)
+
     def record_uniqueness_success(self, connector: "SQLDatabase") -> None:
         with self._lock:
             self._unique_failures.pop(self._key(connector), None)
@@ -300,18 +321,38 @@ class _SamplingCircuitBreaker:
         *,
         counting: bool = False,
         uniqueness: bool = False,
+        distinct: bool = False,
     ) -> bool:
         """Count *error* against the warehouse. Returns whether it counted.
 
-        *counting* marks a failure of the empty-column count and *uniqueness*
-        one of the whole-table uniqueness check. Each adds to its own streak,
+        *counting* marks a failure of the empty-column count, *uniqueness* one
+        of the whole-table uniqueness check and *distinct* one of a text
+        column's distinct-value probe. Each adds to its own streak,
         which only a success of the same statement resets, and never to the
-        sampling streak, so neither can disable value sampling.
+        sampling streak, so none of them can disable value sampling.
         """
         if not isinstance(error, TimeoutError) and not is_infrastructure_error(error):
             return False
         limit = _failure_limit()
         key = self._key(connector)
+        if distinct:
+            with self._lock:
+                self._distinct_failures[key] += 1
+                newly_tripped = (
+                    self._distinct_failures[key] >= limit
+                    and key not in self._distinct_tripped
+                )
+                if newly_tripped:
+                    self._distinct_tripped.add(key)
+            if newly_tripped:
+                logger.warning(
+                    "Distinct-value probes disabled for %s — %d consecutive "
+                    "probes timed out or could not reach the warehouse. "
+                    "Sampling continues, with the sample's most-common values.",
+                    key,
+                    limit,
+                )
+            return True
         if uniqueness:
             with self._lock:
                 self._unique_failures[key] += 1
@@ -373,6 +414,8 @@ class _SamplingCircuitBreaker:
             self._count_tripped.discard(key)
             self._unique_failures.pop(key, None)
             self._unique_tripped.discard(key)
+            self._distinct_failures.pop(key, None)
+            self._distinct_tripped.discard(key)
 
 
 _sampling_breaker = _SamplingCircuitBreaker()
@@ -558,6 +601,10 @@ def _distinct_values_if_low_cardinality(
     most-common-values behaviour. The ``LIMIT`` keeps the probe cheap even on
     huge, high-cardinality columns (the scan stops after cap + 1 distinct rows).
     """
+    if _sampling_breaker.is_open(connector) or _sampling_breaker.distinct_is_open(
+        connector
+    ):
+        return None
     dialect = getattr(connector, "dialect", None)
     quoted = quoted_identifier(col_name, dialect)
     # Built outside the ``try``: a query sqlglot cannot rewrite says nothing
@@ -578,9 +625,9 @@ def _distinct_values_if_low_cardinality(
     except Exception as exc:
         # Falling back to the row sample's top-N is a fine outcome, but a probe
         # that times out is not free: it is a full column scan per text column,
-        # and staying silent lets a degrading warehouse burn the cap on every
-        # one of them while the cheap row sample keeps resetting the streak.
-        if _sampling_breaker.record_failure(connector, exc):
+        # and without a streak of its own a degrading warehouse burns the cap on
+        # every one of them while the cheap row sample keeps resetting it.
+        if _sampling_breaker.record_failure(connector, exc, distinct=True):
             logger.warning(
                 "Distinct-value probe on %s.%s failed (%s) — using the row "
                 "sample's most-common values instead",
@@ -1061,6 +1108,8 @@ def calculate_columns_profiling(
             )
     empty_set = set(empty_columns)
 
+    distinct_failures = _sampling_breaker.distinct_failures(connector)
+    is_probed = False
     for column in labels:
         col_name = catalog_name_by_label.get(column)
         if col_name is None:
@@ -1113,6 +1162,7 @@ def calculate_columns_profiling(
             and _is_text_sample_type(declared_type)
             and col_name not in empty_set
         ):
+            is_probed = True
             distinct_vals = _distinct_values_if_low_cardinality(
                 connector, qualified, col_name, _LOW_CARDINALITY_MAX
             )
@@ -1339,6 +1389,11 @@ def calculate_columns_profiling(
                 )
         if filtered:
             sample_values[col_name] = filtered
+
+    if is_probed and (
+        _sampling_breaker.distinct_failures(connector) == distinct_failures
+    ):
+        _sampling_breaker.record_distinct_success(connector)
 
     table_id = table["id"]
     if capture_sample_values:
