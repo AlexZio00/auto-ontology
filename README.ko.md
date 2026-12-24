@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 [NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology)의 비공식 한국어판입니다.
 Auto Ontology는 데이터베이스의 테이블과 컬럼에서 업무 용어 사전(온톨로지)을 자동으로 만들고, 그 사전을 바탕으로 자연어 질문에 SQL로 답하는 오픈소스 엔진입니다.
 
-- 기준 원본: `NVIDIA/auto-ontology`의 `a460529d` (2026-12-22)
+- 기준 원본: `NVIDIA/auto-ontology`의 `70e75e5b` (2026-12-23)
 - 라이선스: Apache-2.0 (원본과 같음)
 - NVIDIA와 관계없는 개인 프로젝트이며, NVIDIA가 보증하지 않습니다.
 
@@ -73,12 +73,13 @@ docker compose up -d --build
 화면 번역은 원본 소스를 고치지 않고 빌드할 때 입힙니다. 번역은 [frontend/i18n/ko.json](./frontend/i18n/ko.json) 한 파일에 있어서 원본 화면이 바뀌어도 충돌이 거의 없습니다.
 
 ```bash
-git remote add upstream https://github.com/NVIDIA/auto-ontology.git
-git fetch upstream && git merge upstream/main
-cd frontend && pnpm install && pnpm i18n:check --unused --types
+python3 dev_tools/upstream_sync.py status   # 밀린 커밋과 충돌할 파일 보기
+python3 dev_tools/upstream_sync.py merge    # 새 브랜치에서 합치기
 ```
 
-`i18n:check`는 원본에 새로 생겨 아직 번역이 없는 문구를 파일 위치와 함께 알려 줍니다. 번역이 없는 문구는 영어로 나올 뿐 빌드는 깨지지 않습니다.
+충돌 풀기부터 정확도 비교까지 전체 순서는 [docs/upstream-sync.md](./docs/upstream-sync.md)에 있습니다.
+
+`cd frontend && pnpm i18n:check --unused --types`는 원본에 새로 생겨 아직 번역이 없는 문구를 파일 위치와 함께 알려 줍니다. 번역이 없는 문구는 영어로 나올 뿐 빌드는 깨지지 않습니다.
 엔진의 한국어 동작은 `AUTO_ONTOLOGY_LANGUAGE=ko`일 때만 켜지며, 대부분 이름에 `korean`이나 `language`가 들어간 파일에 있습니다.
 
 ## 이슈와 PR

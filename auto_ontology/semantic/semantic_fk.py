@@ -1091,6 +1091,7 @@ def _join_returns_rows(keys: _KeyIndex, col: dict[str, Any], attribute_id: str) 
         f"{target['table_name']}.{target['column_name']}"
     )
     for as_text in (True,) if trim else (False, True):
+        sql: str | None = None
         try:
             sql = _join_probe_sql(
                 keys.connector, col, target, as_text=as_text, trim=trim
@@ -1103,7 +1104,7 @@ def _join_returns_rows(keys: _KeyIndex, col: dict[str, Any], attribute_id: str) 
                 " as text" if as_text else "",
                 type(exc).__name__,
             )
-            if _timed_out(exc):
+            if _timed_out(exc, sql):
                 break
             continue
         if df is not None and len(df) > 0:
@@ -1490,6 +1491,7 @@ def _full_counts(
     limits = (None, _CAPPED_FK_VALUES) if capped else (None,)
     for as_text in (True,) if trim else (False, True):
         for limit in limits:
+            sql: str | None = None
             try:
                 sql = _containment_sql(
                     keys.connector,
@@ -1514,7 +1516,7 @@ def _full_counts(
                 )
                 if limit:
                     return None
-                if not _timed_out(exc):
+                if not _timed_out(exc, sql):
                     break
                 if not capped:
                     return None
@@ -1532,12 +1534,16 @@ def _full_counts(
     return None
 
 
-def _timed_out(exc: BaseException) -> bool:
-    """Whether *exc* is the warehouse giving up, not the SQL being wrong."""
+def _timed_out(exc: BaseException, statement: str | None = None) -> bool:
+    """Whether *exc* is the warehouse giving up, not the SQL being wrong.
+
+    Pass the *statement* that was executed: drivers echo it in their errors, and
+    a marker phrase inside the SQL is not a diagnosis.
+    """
     text = str(exc).lower()
     return (
         isinstance(exc, TimeoutError)
-        or is_infrastructure_error(exc)
+        or is_infrastructure_error(exc, statement)
         or "timeout" in text
         or "timed out" in text
     )
