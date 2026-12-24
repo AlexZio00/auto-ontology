@@ -47,6 +47,12 @@ def analyze_and_visualize(
             logger.info("analyze_and_visualize: no tabular data — skip")
             return None
 
+        # Most answers are one value. There is nothing to chart, and the result
+        # itself shows the value exactly, so the model is not asked.
+        if df.shape == (1, 1):
+            logger.info("analyze_and_visualize: single value — skip")
+            return None
+
         # Decide before building a chart: a detail/listing question often has a
         # numeric column, but charting that one measure would silently discard
         # the other fields the user asked to see.

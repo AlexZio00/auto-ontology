@@ -4,6 +4,7 @@
 
 """Visualization orchestration preserves detail results instead of charting one facet."""
 
+import pytest
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import BaseModel
 from pytest import MonkeyPatch
@@ -113,3 +114,36 @@ def test_comparison_continues_to_chart_generation(monkeypatch: MonkeyPatch) -> N
     assert charts[0]["x"]["key"] == "name"
     assert charts[0]["series"][0]["key"] == "gpu_count"
     assert schemas == [VisualizationDecisionModel, VisualizationRecommendation]
+
+
+@pytest.mark.parametrize(
+    "response",
+    ['[{"row_count":1234567}]', '[{"rate":1.08437}]', '[{"name":"서울 본점"}]'],
+)
+def test_single_value_does_not_ask_the_model(
+    monkeypatch: MonkeyPatch, response: str
+) -> None:
+    def invoke(*_args: object) -> None:
+        # Recorded, not raised: the chart step swallows exceptions.
+        calls.append(1)
+
+    calls: list[int] = []
+    monkeypatch.setattr(analyze, "invoke_with_structured_output", invoke)
+
+    assert analyze.analyze_and_visualize(object(), "q", "SELECT 1", response) is None
+    assert calls == []
+
+
+def test_one_row_with_a_name_still_asks_the_model(monkeypatch: MonkeyPatch) -> None:
+    calls: list[type[BaseModel]] = []
+
+    def invoke(
+        _llm: object, _messages: list[BaseMessage], schema: type[BaseModel]
+    ) -> BaseModel:
+        calls.append(schema)
+        return VisualizationDecisionModel(render_as="table")
+
+    monkeypatch.setattr(analyze, "invoke_with_structured_output", invoke)
+
+    analyze.analyze_and_visualize(object(), "q", "SELECT 1", '[{"name":"a","total":3}]')
+    assert calls == [VisualizationDecisionModel]
