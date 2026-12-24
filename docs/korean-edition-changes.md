@@ -4,8 +4,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Files changed in the Korean edition
 
-Base: NVIDIA/auto-ontology `a460529d` (2026-12-22). As section 4(b) of the Apache
+Base: NVIDIA/auto-ontology `70e75e5b` (2026-12-23). As section 4(b) of the Apache
 License 2.0 asks, these are the files this edition modified or added.
+`dev_tools/upstream_sync.py notes` writes this file.
 
 ## Modified
 
@@ -20,50 +21,97 @@ License 2.0 asks, these are the files this edition modified or added.
 - `SECURITY.md`
 - `auto_ontology/catalog/diff.py`
 - `auto_ontology/catalog/extract.py`
+- `auto_ontology/catalog/model/schema.py`
 - `auto_ontology/catalog/normalize.py`
 - `auto_ontology/connectors/base.py`
 - `auto_ontology/connectors/mysql.py`
+- `auto_ontology/connectors/snowflake.py`
 - `auto_ontology/connectors/tests/test_mysql.py`
+- `auto_ontology/dal/attributes.py`
+- `auto_ontology/dal/datasources.py`
 - `auto_ontology/dal/search.py`
+- `auto_ontology/dal/session.py`
+- `auto_ontology/dal/tests/dal_surface.json`
+- `auto_ontology/dal/tests/test_attributes.py`
+- `auto_ontology/dal/tests/test_datasources_semantic.py`
+- `auto_ontology/dal/tests/test_session.py`
+- `auto_ontology/infra/feature_flags.json`
+- `auto_ontology/infra/feature_flags.py`
+- `auto_ontology/infra/tests/test_feature_flags.py`
 - `auto_ontology/pii_detection/detector.py`
 - `auto_ontology/pii_detection/rules.py`
+- `auto_ontology/retrieval/data_access/semantic_search.py`
+- `auto_ontology/retrieval/text_to_sql/agents/sql_execution.py`
 - `auto_ontology/retrieval/text_to_sql/agents/sql_unconstructable.py`
 - `auto_ontology/retrieval/text_to_sql/main.py`
 - `auto_ontology/retrieval/text_to_sql/node_labels.py`
 - `auto_ontology/retrieval/text_to_sql/prompts.py`
+- `auto_ontology/retrieval/text_to_sql/react/agent.py`
 - `auto_ontology/retrieval/text_to_sql/react/answer_numbers.py`
 - `auto_ontology/retrieval/text_to_sql/react/answer_synthesis.py`
+- `auto_ontology/retrieval/text_to_sql/react/catalog.py`
 - `auto_ontology/retrieval/text_to_sql/react/evidence_conflict.py`
+- `auto_ontology/retrieval/text_to_sql/react/information.py`
 - `auto_ontology/retrieval/text_to_sql/react/loop.py`
 - `auto_ontology/retrieval/text_to_sql/react/requirements.py`
+- `auto_ontology/retrieval/text_to_sql/tests/test_react_information.py`
+- `auto_ontology/retrieval/text_to_sql/tests/test_visualization_analyze.py`
 - `auto_ontology/retrieval/text_to_sql/visualization/analyze.py`
+- `auto_ontology/semantic/attribute_descriptions.py`
+- `auto_ontology/semantic/compile.py`
 - `auto_ontology/semantic/date_format.py`
 - `auto_ontology/semantic/deterministic.py`
 - `auto_ontology/semantic/embed.py`
+- `auto_ontology/semantic/extension_tables.py`
 - `auto_ontology/semantic/fk_suggester.py`
 - `auto_ontology/semantic/models.py`
 - `auto_ontology/semantic/pipeline.py`
+- `auto_ontology/semantic/semantic_fk.py`
 - `auto_ontology/semantic/sql_attribute_extractor.py`
 - `auto_ontology/semantic/sql_attribute_suggester.py`
 - `auto_ontology/semantic/term_extractor.py`
+- `auto_ontology/semantic/tests/test_compile.py`
 - `auto_ontology/semantic/tests/test_date_format.py`
-- `auto_ontology/semantic/tests/test_visit_enter.py`
+- `auto_ontology/semantic/tests/test_unmatched_fks.py`
+- `auto_ontology/semantic/unmatched_fks.py`
 - `auto_ontology/semantic/visit_enter.py`
+- `auto_ontology/server/chat/conversation_dal.py`
 - `auto_ontology/server/chat/helpers.py`
 - `auto_ontology/server/chat/router.py`
+- `auto_ontology/server/chat/settings_dal.py`
+- `auto_ontology/server/chat/tests/test_pump_sql_events.py`
+- `auto_ontology/server/chat/tests/test_worker.py`
+- `auto_ontology/server/chat/worker.py`
+- `auto_ontology/server/responses.py`
+- `auto_ontology/server/semantic_compilation/router.py`
+- `auto_ontology/server/semantic_compilation/tests/test_router.py`
 - `auto_ontology/server/sql_attributes/description_suggester.py`
 - `auto_ontology/utils/embedding.py`
 - `auto_ontology/utils/llm_invoke.py`
+- `auto_ontology/utils/retriever.py`
 - `auto_ontology/utils/sample_values.py`
 - `auto_ontology/utils/tests/test_embedding.py`
 - `auto_ontology/utils/tests/test_llm_invoke.py`
+- `auto_ontology/utils/tests/test_retriever.py`
+- `auto_ontology/vdb/postgres.py`
+- `auto_ontology/vdb/tests/test_engine_lifecycle.py`
+- `dev_tools/README.md`
 - `docker-compose.yml`
+- `docs/architecture.md`
+- `docs/openapi/auto-ontology-api.json`
+- `docs/openapi/backend.json`
 - `frontend/Dockerfile`
+- `frontend/api/settings.ts`
 - `frontend/app/globals.css`
 - `frontend/app/layout.tsx`
 - `frontend/components/ResultChart/scale.ts`
+- `frontend/components/chatPage/ChatView.tsx`
+- `frontend/lib/featureFlags.generated.ts`
+- `frontend/lib/parseSqlResponse.ts`
+- `frontend/lib/useChat.ts`
 - `frontend/next.config.ts`
 - `frontend/package.json`
+- `mcp/auto_ontology_mcp/auto-ontology-api.json`
 
 ## Removed
 
@@ -81,6 +129,7 @@ Workflows that publish NVIDIA images, charts and docs.
 
 ## Added
 
+- `.claude/skills/verify/SKILL.md`
 - `.github/ISSUE_TEMPLATE/bug.yml`
 - `.github/ISSUE_TEMPLATE/config.yml`
 - `.github/ISSUE_TEMPLATE/idea.yml`
@@ -88,29 +137,54 @@ Workflows that publish NVIDIA images, charts and docs.
 - `README.ko.md`
 - `auto_ontology/catalog/common_codes.py`
 - `auto_ontology/catalog/tests/test_common_codes.py`
+- `auto_ontology/connectors/tests/test_driver_loading.py`
 - `auto_ontology/dal/tests/test_search_korean.py`
 - `auto_ontology/pii_detection/korean_rules.py`
 - `auto_ontology/pii_detection/tests/test_korean_rules.py`
+- `auto_ontology/retrieval/data_access/tests/test_semantic_search.py`
 - `auto_ontology/retrieval/language_directives.py`
 - `auto_ontology/retrieval/text_to_sql/tests/test_korean_mode.py`
+- `auto_ontology/semantic/concurrency.py`
 - `auto_ontology/semantic/korean.py`
+- `auto_ontology/semantic/tests/test_concurrency.py`
 - `auto_ontology/semantic/tests/test_korean_compile.py`
 - `auto_ontology/semantic/tests/test_korean_mode.py`
+- `auto_ontology/semantic/tests/test_visit_enter_korean_edition.py`
+- `auto_ontology/server/chat/tests/test_stream_slot.py`
+- `auto_ontology/server/chat/tests/test_worker_start.py`
+- `auto_ontology/server/chat/worker_preload.py`
+- `auto_ontology/utils/json_text.py`
 - `auto_ontology/utils/korean_text.py`
 - `auto_ontology/utils/language.py`
+- `auto_ontology/utils/tests/test_json_text.py`
 - `auto_ontology/utils/tests/test_korean_text.py`
+- `auto_ontology/vdb/tests/test_filtered_search.py`
 - `dev_tools/korean_eval/README.md`
 - `dev_tools/korean_eval/bakeoff.sh`
+- `dev_tools/korean_eval/bare_variant.sql`
+- `dev_tools/korean_eval/bench_filtered_search.py`
+- `dev_tools/korean_eval/bench_retrieve.py`
 - `dev_tools/korean_eval/check_llm.py`
+- `dev_tools/korean_eval/compare_versions.py`
 - `dev_tools/korean_eval/expectations.py`
+- `dev_tools/korean_eval/frontend_tables.sql`
 - `dev_tools/korean_eval/generate_fixture.py`
+- `dev_tools/korean_eval/local_models.py`
 - `dev_tools/korean_eval/pipeline.py`
 - `dev_tools/korean_eval/questions.py`
+- `dev_tools/korean_eval/questions_hard.py`
 - `dev_tools/korean_eval/run_eval.py`
 - `dev_tools/korean_eval/run_once.sh`
+- `dev_tools/korean_eval/server_memory.sh`
+- `dev_tools/tests/test_compare_versions.py`
+- `dev_tools/tests/test_upstream_sync.py`
+- `dev_tools/upstream_sync.py`
 - `docs/korean-edition-changes.md`
+- `docs/upstream-sync.md`
+- `frontend/app/api/semantic-compilation/calculated/route.ts`
 - `frontend/i18n/check.mjs`
 - `frontend/i18n/ko.json`
 - `frontend/i18n/loader.mjs`
 - `frontend/i18n/localize.mjs`
 - `frontend/i18n/localize.test.ts`
+- `frontend/lib/parseSqlResponse.test.ts`
