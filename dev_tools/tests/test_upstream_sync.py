@@ -126,6 +126,21 @@ def test_notes_describe_the_merge_before_it_is_committed(
     assert sync.notes() == []
 
 
+def test_merging_our_own_branch_keeps_the_upstream_base(
+    repos: tuple[Path, Path],
+) -> None:
+    ours = repos[1]
+    first = _git(ours, "merge-base", "main", "upstream/main")
+    _git(ours, "switch", "-qc", "other")
+    _commit(ours, "other", {"other.py": "1\n"})
+    _git(ours, "switch", "-q", "main")
+    _git(ours, "merge", "-q", "--no-ff", "--no-commit", "other")
+
+    sync.notes()
+
+    assert f"`{first[:8]}`" in (ours / sync.README).read_text(encoding="utf-8")
+
+
 def test_merge_refuses_a_dirty_tree_and_an_empty_merge(
     repos: tuple[Path, Path],
 ) -> None:

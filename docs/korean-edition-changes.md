@@ -177,6 +177,7 @@ Workflows that publish NVIDIA images, charts and docs.
 - `dev_tools/korean_eval/run_once.sh`
 - `dev_tools/korean_eval/server_memory.sh`
 - `dev_tools/tests/test_compare_versions.py`
+- `dev_tools/tests/test_korean_eval_scoring.py`
 - `dev_tools/tests/test_upstream_sync.py`
 - `dev_tools/upstream_sync.py`
 - `docs/korean-edition-changes.md`

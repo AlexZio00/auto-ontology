@@ -162,13 +162,18 @@ def merge(ours: str, branch: str | None) -> list[str]:
 def _merged_state() -> tuple[str, str]:
     """The upstream commit the checkout is based on, and the staged files' tree.
 
-    During a merge the base is the commit being merged.
+    While upstream is being merged the base is the commit being merged. Merging
+    anything else, such as a newer ``origin/main``, leaves the base alone.
     """
     if git("diff", "--name-only", "--diff-filter=U"):
         raise SyncError("resolve the conflicts and `git add` them first")
+    start = base("HEAD")
     path = ROOT / git("rev-parse", "--git-path", "MERGE_HEAD")
-    merging = path.exists()
-    return path.read_text().split()[0] if merging else base("HEAD"), git("write-tree")
+    if path.exists():
+        merging = path.read_text().split()[0]
+        if git("merge-base", merging, UPSTREAM) == merging:
+            start = merging
+    return start, git("write-tree")
 
 
 def notes() -> list[str]:
