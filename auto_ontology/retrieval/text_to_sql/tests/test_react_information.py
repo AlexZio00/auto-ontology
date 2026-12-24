@@ -158,6 +158,100 @@ def test_an_attribute_is_shown_with_its_column(
     )
 
 
+OWN_DESCRIPTIONS = {
+    ("a-amount", "tab-orders"): ("What is paid, in KRW.", "numeric"),
+    ("a-paid", "tab-orders"): ("What is paid, in KRW.", "numeric"),
+    ("a-memo", "tab-elsewhere"): ("Another table's memo.", "text"),
+    ("a-options", "tab-orders"): ("Options.\ncolour: TEXT. Hue.", "jsonb"),
+    ("a1", "tab-customers"): ("1 active, 2 closed.", "text"),
+}
+
+
+def _undescribed(monkeypatch: pytest.MonkeyPatch, *, stage_on: bool) -> None:
+    """Attributes without a description; the stage that writes them on or off."""
+    monkeypatch.setattr(info_module, "is_flag_enabled", lambda _key: stage_on)
+    monkeypatch.setattr(
+        info_module,
+        "fetch_owning_column_descriptions",
+        lambda attr_ids: {
+            key: {"description": description, "data_type": data_type}
+            for key, (description, data_type) in OWN_DESCRIPTIONS.items()
+            if key[0] in attr_ids
+        },
+    )
+    monkeypatch.setattr(
+        info_module,
+        "fetch_column_attributes_by_term_id",
+        lambda _term_id: [
+            {
+                "id": f"a-{key}",
+                "name": name,
+                "description": description,
+                "table_id": "tab-orders",
+                "source_column": key,
+                "primary_column": {"id": f"c-{key}", "column_name": key},
+            }
+            for name, key, description in (
+                ("Order Amount", "amount", ""),
+                ("Paid Amount", "paid", "Described by a person."),
+                ("Order Options", "options", ""),
+                ("Order Memo", "memo", None),
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        info_module,
+        "fetch_attr_column_contexts",
+        lambda ids, database_name=None: {
+            "a1": {
+                "attr_name": "Customer Status",
+                "attr_description": "",
+                "term_name": "Customer",
+                "schema_name": "shop",
+                "table_name": "customers",
+                "database_name": "shop",
+                "table_id": "tab-customers",
+                "col_name": "status",
+            }
+        },
+    )
+
+
+def test_with_the_stage_off_an_undescribed_attribute_shows_its_columns_description(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _undescribed(monkeypatch, stage_on=False)
+    _found(
+        monkeypatch,
+        [{"id": "t1", "label": "Term"}, {"id": "a1", "label": "ColumnAttribute"}],
+    )
+
+    shown = information(ctx, "order")
+
+    assert "    Order Amount (shop.orders.amount) — What is paid, in KRW.\n" in shown
+    assert "    Paid Amount (shop.orders.paid) — Described by a person.\n" in shown
+    # Only the summary of a JSON column: its keys get lines of their own.
+    assert "    Order Options (shop.orders.options) — Options.\n" in shown
+    # The one description there is belongs to another table's column.
+    assert "    Order Memo (shop.orders.memo)\n" in shown
+    assert shown.endswith("column shop.customers.status: 1 active, 2 closed.")
+
+
+def test_with_the_stage_on_an_undescribed_attribute_shows_no_description(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _undescribed(monkeypatch, stage_on=True)
+    _found(
+        monkeypatch,
+        [{"id": "t1", "label": "Term"}, {"id": "a1", "label": "ColumnAttribute"}],
+    )
+
+    shown = information(ctx, "order")
+
+    assert "    Order Amount (shop.orders.amount)\n" in shown
+    assert shown.endswith("column shop.customers.status")
+
+
 def test_an_attribute_of_another_database_is_not_shown(
     ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:

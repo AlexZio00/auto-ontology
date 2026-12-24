@@ -18,7 +18,10 @@ import logging
 from typing import Any
 
 from auto_ontology.catalog.constants import Labels
-from auto_ontology.dal.attributes import fetch_attr_column_contexts
+from auto_ontology.dal.attributes import (
+    fetch_attr_column_contexts,
+    fetch_owning_column_descriptions,
+)
 from auto_ontology.dal.datasources import (
     fetch_databases,
     fetch_schema_ids_for_database,
@@ -33,6 +36,7 @@ from auto_ontology.dal.terms import (
     fetch_column_attributes_by_term_id,
     fetch_term_table_pairs,
 )
+from auto_ontology.infra.feature_flags import is_flag_enabled
 from auto_ontology.retrieval.text_to_sql.react import config, jsonb_render
 from auto_ontology.retrieval.text_to_sql.react.context import ToolContext
 from auto_ontology.retrieval.text_to_sql.react.catalog import (
@@ -84,6 +88,28 @@ def _json_columns(column_ids: list[str]) -> dict[str, dict[str, Any]]:
     for row in columns.to_dict("records") if not columns.empty else []:
         if jsonb_render.parse(row.get("description"), row.get("data_type")):
             found[str(row["id"])] = row
+    return found
+
+
+def _column_descriptions(attr_ids: list[str]) -> dict[tuple[str, str], str]:
+    """What the columns of undescribed attributes say, by attribute and table id.
+
+    ``{}`` unless ``attribute_description_generation_enabled`` is off: then no
+    sentence is written for an attribute, and its column's description is the
+    only text on what it means. ``{}`` too when the read fails, as above.
+    """
+    if not attr_ids or is_flag_enabled("attribute_description_generation_enabled"):
+        return {}
+    try:
+        columns = fetch_owning_column_descriptions(attr_ids)
+    except Exception:
+        logger.warning("Reading the columns of attributes failed", exc_info=True)
+        return {}
+    found = {}
+    for key, column in columns.items():
+        # Of a JSON column, the keys get lines of their own.
+        keys = jsonb_render.parse(column["description"], column["data_type"])
+        found[key] = keys.summary if keys else column["description"]
     return found
 
 
@@ -205,12 +231,17 @@ def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
             and (a.get("primary_column") or {}).get("id")
         ]
     )
+    column_descriptions = _column_descriptions(
+        [str(a["id"]) for a in attributes if not (a.get("description") or "").strip()]
+    )
     for a in attributes:
         column = a.get("primary_column") or {}
         where = tables.get(str(a.get("table_id")), column.get("table_name") or "")
         text = f"    {a.get('name')} ({where}.{column.get('column_name') or a.get('source_column')})"
-        if a.get("description"):
-            text += f" — {_describe(a['description'])}"
+        if description := (a.get("description") or "").strip() or (
+            column_descriptions.get((str(a.get("id")), str(a.get("table_id"))))
+        ):
+            text += f" — {_describe(description)}"
         lines.append(text)
         lines.extend(_json_key_lines(json_columns.get(str(column.get("id"))), "      "))
     definitions = fetch_sql_attributes_by_term_id(term_id)
@@ -227,7 +258,9 @@ def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
 
 
 def _attribute_line(
-    context: dict[str, Any], column: dict[str, Any] | None = None
+    context: dict[str, Any],
+    column: dict[str, Any] | None = None,
+    column_description: str | None = None,
 ) -> str:
     where = ".".join(
         p
@@ -242,8 +275,10 @@ def _attribute_line(
     if context.get("term_name"):
         line += f" (of {context['term_name']})"
     line += f" — column {where}"
-    if context.get("attr_description"):
-        line += f": {_describe(context['attr_description'])}"
+    if description := (context.get("attr_description") or "").strip() or (
+        column_description
+    ):
+        line += f": {_describe(description)}"
     return "\n".join([line, *_json_key_lines(column, "  ")])
 
 
@@ -348,6 +383,13 @@ def render_hits(ctx: ToolContext, query: str, hits: list[dict[str, Any]]) -> str
             if c.get("col_id") and jsonb_render.is_json_type(c.get("datatype"))
         ]
     )
+    column_descriptions = _column_descriptions(
+        [
+            attr_id
+            for attr_id, c in attributes.items()
+            if not (c.get("attr_description") or "").strip()
+        ]
+    )
     table_ids = [str(h["id"]) for h in hits if h.get("label") == Labels.TABLE]
     tables = {
         str(t["id"]): t
@@ -371,7 +413,9 @@ def render_hits(ctx: ToolContext, query: str, hits: list[dict[str, Any]]) -> str
                 context = attributes[hit_id]
                 blocks.append(
                     _attribute_line(
-                        context, json_columns.get(str(context.get("col_id")))
+                        context,
+                        json_columns.get(str(context.get("col_id"))),
+                        column_descriptions.get((hit_id, str(context.get("table_id")))),
                     )
                 )
         elif label == Labels.TABLE and hit_id in tables:

@@ -75,7 +75,7 @@ export const FEATURE_FLAG_DETAILS: Record<FeatureFlagKey, FeatureFlagDetails> = 
 		name: "Attribute Description Generation",
 		group: "Semantic Layer",
 		category: "Structured - population",
-		description: "LLM writes a sentence for each term attribute, as the last step of a compilation. It asks the model once per 15 columns of a table, so turning it off shortens the compilation of a large database; attributes stay without a description until it is turned on again. Also needs Description Generation.",
+		description: "LLM writes a sentence for each term attribute, as the last step of a compilation. It asks the model once per 15 columns of a table, so turning it off shortens the compilation of a large database; new attributes then have no description of their own, and chat shows the description of their column. Also needs Description Generation.",
 	},
 	date_time_format_detection_enabled: {
 		name: "Date Time Fields - Date Format",
