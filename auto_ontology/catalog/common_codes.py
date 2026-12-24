@@ -39,7 +39,6 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from auto_ontology.connectors.base import StatementTimeout
 from auto_ontology.utils.sql_identifiers import qualified_name, quoted_identifier
 from auto_ontology.utils.sql_limits import with_row_limit
 
@@ -89,9 +88,6 @@ _TEXT_TYPES = ("char", "text", "string", "varchar")
 _MAX_DISTINCT = 50
 # Codes shown in a description; the rest are summarized.
 _MAX_SHOWN = 20
-# Seconds one of these lookups may run. A table too big to answer in that time
-# is given up on (see ``annotate_common_codes``).
-_QUERY_TIMEOUT_S = 30
 # Rows read from a code table.
 _MAX_CODE_ROWS = 5000
 # Name tokens too generic to tie a column to a group.
@@ -146,14 +142,6 @@ def find_code_tables(columns: pd.DataFrame) -> list[dict[str, str]]:
     return found
 
 
-def _select(connector: SQLDatabase, sql: str, limit: int) -> pd.DataFrame:
-    """Run *sql* capped at *limit* rows and, where the engine can, in time."""
-    sql = with_row_limit(sql, limit, connector.dialect)
-    if getattr(connector, "supports_statement_timeout", False) is True:
-        return connector.execute(sql, timeout_s=_QUERY_TIMEOUT_S)
-    return connector.execute(sql)
-
-
 def read_code_groups(
     connector: SQLDatabase, code_tables: list[dict[str, str]]
 ) -> dict[tuple[str, str], dict[str, str]]:
@@ -168,7 +156,7 @@ def read_code_groups(
             f"FROM {qualified_name(spec['schema'], spec['table'], dialect=dialect)}"
         )
         try:
-            rows = _select(connector, sql, _MAX_CODE_ROWS)
+            rows = connector.execute(with_row_limit(sql, _MAX_CODE_ROWS, dialect))
         except Exception:  # noqa: BLE001 — decoding is best-effort
             logger.warning("공통코드: could not read %s", spec["table"], exc_info=True)
             continue
@@ -225,11 +213,7 @@ def _is_code_column(name: str, data_type: Any, description: Any) -> bool:
 def _distinct_values(
     connector: SQLDatabase, schema: str, table: str, column: str
 ) -> set[str] | None:
-    """The column's values, or ``None`` when they are no code list.
-
-    Raises:
-        StatementTimeout: the table was too big to answer in time.
-    """
+    """The column's values, or ``None`` when they are no code list."""
     dialect = connector.dialect
     col = quoted_identifier(column, dialect)
     sql = (
@@ -238,9 +222,7 @@ def _distinct_values(
         f"WHERE {col} IS NOT NULL"
     )
     try:
-        frame = _select(connector, sql, _MAX_DISTINCT + 1)
-    except StatementTimeout:
-        raise
+        frame = connector.execute(with_row_limit(sql, _MAX_DISTINCT + 1, dialect))
     except Exception:  # noqa: BLE001 — decoding is best-effort
         logger.debug("공통코드: could not sample %s.%s", table, column, exc_info=True)
         return None
@@ -265,9 +247,7 @@ def annotate_common_codes(
     """*columns* with 공통코드 decodings appended to code columns' descriptions.
 
     *described* names the columns, as ``(schema, table, column)``, whose stored
-    description this ingest will keep; they are left as they are. After one
-    lookup on a table runs out of time its other columns are left too, since
-    each would scan the same table.
+    description this ingest will keep; they are left as they are.
     """
     code_tables = find_code_tables(columns)
     if not code_tables:
@@ -295,26 +275,12 @@ def annotate_common_codes(
         out["description"] = pd.NA
     out["description"] = out["description"].astype("object")
     decoded = 0
-    too_slow: set[tuple[str, str]] = set()
     description_at = out.columns.get_loc("description")
     for position in wanted:
         row = out.iloc[position]
         schema, table, column = _key(row)
         description = _text(row["description"])
-        if (schema, table) in too_slow:
-            continue
-        try:
-            values = _distinct_values(connector, schema, table, column)
-        except StatementTimeout:
-            too_slow.add((schema, table))
-            logger.warning(
-                "공통코드: %s.%s did not answer within %ds; its code columns "
-                "are stored without their decoding",
-                schema,
-                table,
-                _QUERY_TIMEOUT_S,
-            )
-            continue
+        values = _distinct_values(connector, schema, table, column)
         if values is None:
             continue
         group = choose_group(column, values, groups)
