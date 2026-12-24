@@ -33,6 +33,7 @@ python3 dev_tools/upstream_sync.py merge
 ```bash
 git add -A
 python3 dev_tools/upstream_sync.py notes
+git add -A
 ```
 
 [README.ko.md](../README.ko.md)의 기준 원본과 [korean-edition-changes.md](./korean-edition-changes.md)의 파일 목록을 다시 씁니다. 스테이지에 올라간 파일을 기준으로 합니다.
@@ -45,6 +46,12 @@ dev_tools/run_tests.sh
 ```
 
 `check`는 남은 충돌 표시, 마이그레이션 갈래, 코드 형식, 커밋된 API 명세, 번역이 빠진 화면 문구를 확인합니다. 빠진 문구는 [ko.json](../frontend/i18n/ko.json)에 채웁니다.
+
+모두 통과하면 커밋합니다. 정확도 비교는 커밋된 코드만 볼 수 있습니다.
+
+```bash
+git add -A && git commit -s
+```
 
 ## 5. 정확도 비교
 
@@ -66,7 +73,7 @@ python3 -I dev_tools/korean_eval/compare_versions.py upstream/main HEAD --lang e
 
 ## 6. PR
 
-커밋은 `git commit -s`로 하고, PR 설명에 푼 충돌과 정확도 결과를 적습니다.
+PR 설명에 푼 충돌과 정확도 결과를 적습니다.
 
 **PR을 머지할 때는 반드시 "Create a merge commit"을 씁니다.** Squash나 Rebase로 머지하면 원본 커밋과의 연결이 끊겨, 다음번에 이미 받은 변경이 모두 다시 충돌합니다.
 

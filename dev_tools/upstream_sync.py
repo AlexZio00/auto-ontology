@@ -232,12 +232,6 @@ PYTHON_DIRS = ["auto_ontology", "alembic", "dev_tools"]
 CHECKS: tuple[tuple[str, str, list[str]], ...] = (
     ("Ruff lint", ".", ["uv", "run", "ruff", "check", *PYTHON_DIRS]),
     ("Ruff format", ".", ["uv", "run", "ruff", "format", "--check", *PYTHON_DIRS]),
-    (
-        "Backend OpenAPI",
-        ".",
-        ["uv", "run", "python", "-m", "dev_tools.generate_backend_openapi"],
-    ),
-    ("Web app OpenAPI", "frontend", ["pnpm", "openapi"]),
     ("Translations", "frontend", ["pnpm", "i18n:check", "--unused", "--types"]),
     ("Frontend format", "frontend", ["pnpm", "format:check"]),
     ("Frontend lint", "frontend", ["pnpm", "lint"]),
@@ -271,6 +265,10 @@ def check() -> list[str]:
     report(
         "Frontend packages", *_run("frontend", ["pnpm", "install", "--frozen-lockfile"])
     )
+    # In this order: the web app's spec is made from the backend's.
+    generate = ["uv", "run", "python", "-m", "dev_tools.generate_backend_openapi"]
+    report("Backend OpenAPI", *_run(".", generate))
+    report("Web app OpenAPI", *_run("frontend", ["pnpm", "openapi"]))
     with ThreadPoolExecutor(4) as pool:
         jobs = [(name, pool.submit(_run, folder, cmd)) for name, folder, cmd in CHECKS]
         for name, job in jobs:

@@ -31,15 +31,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -66,8 +69,15 @@ def read_env_file(path: Path) -> dict[str, str]:
     values = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.strip().partition("=")
-        if sep and key.replace("_", "").isalnum() and not key.startswith("#"):
-            values[key] = value.strip().strip("'\"")
+        key = key.removeprefix("export ").strip()
+        if not sep or not key.replace("_", "").isalnum():
+            continue
+        value = value.strip()
+        if value[:1] in ("'", '"') and (end := value.find(value[0], 1)) > 0:
+            values[key] = value[1:end]
+        else:
+            # An unquoted value ends where a comment starts.
+            values[key] = re.split(r"(?:^|\s)#", value, maxsplit=1)[0].strip()
     return values
 
 
@@ -106,21 +116,43 @@ def compare(before: list[dict[str, bool]], after: list[dict[str, bool]]) -> dict
     }
 
 
+# Settings that change what is compiled or answered.
+SETTINGS = (
+    "AUTO_ONTOLOGY_",
+    "DEFAULT_MODELS_",
+    "EMBED_",
+    "LLM_",
+    "NON_REASONING_",
+    "REASONING_",
+    "RERANK_",
+    "SEMANTIC_",
+    "TEXT_TO_SQL_",
+)
+
+
+def model_settings(env: dict[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in sorted(env.items())
+        if key.startswith(SETTINGS) and not key.endswith(("_KEY", "PASSWORD", "EMAIL"))
+    }
+
+
+def digest(value: object) -> str:
+    text = json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 class Version:
     """One checkout with its own store and server."""
 
     def __init__(self, ref: str, lang: str, work: Path, env: dict[str, str]) -> None:
         self.ref = ref
         self.sha = _git("rev-parse", f"{ref}^{{commit}}")
-        # The store holds what this commit compiled with these models, so
-        # another model or embedding must not reuse it.
-        models = {
-            key: value
-            for key, value in env.items()
-            if key.endswith(("_MODEL", "_DIMENSIONS", "_ENDPOINT"))
-        }
-        name = json.dumps([self.sha, lang, models], sort_keys=True)
-        self.key = hashlib.sha256(name.encode()).hexdigest()[:12]
+        # The store holds what this commit compiled with these settings, so
+        # other ones must not reuse it.
+        server = [env["POSTGRES_HOST"], env["POSTGRES_PORT"]]
+        self.key = digest([self.sha, lang, server, model_settings(env)])
         self.store = f"cmp_{self.key}"
         self.dir = work / self.key
         self.tree = work / f"tree_{self.sha[:12]}"
@@ -154,11 +186,16 @@ class Version:
     def prepare(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         if not self.tree.exists():
+            # Forget checkouts whose folder was deleted by hand.
+            _git("worktree", "prune")
             _git("worktree", "add", "--detach", str(self.tree), self.sha)
         self.run("sync", "uv", "sync", "--extra", "kumo")
         ready = self.dir / "store_ready"
-        if ready.exists():
+        # The stores are dropped by hand, which leaves these marks behind.
+        if ready.exists() and self._store_exists():
             return
+        for mark in (ready, *self.dir.glob("*.built")):
+            mark.unlink(missing_ok=True)
         admin = ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c"]
         self.run("drop", *admin, f'DROP DATABASE IF EXISTS "{self.store}"')
         self.run("create", *admin, f'CREATE DATABASE "{self.store}"')
@@ -169,6 +206,13 @@ class Version:
         tables = str(HERE / "frontend_tables.sql")
         self.run("tables", "psql", "-q", "-d", self.store, "-f", tables)
         ready.touch()
+
+    def _store_exists(self) -> bool:
+        query = f"SELECT 1 FROM pg_database WHERE datname = '{self.store}'"
+        rows, error = run_eval.run_sql(query, "psql -d postgres", read_only=True)
+        if rows is None:
+            sys.exit(f"cannot reach Postgres: {error}")
+        return bool(rows)
 
     def build(self, database: str) -> None:
         """Ingest and compile *database* once."""
@@ -188,7 +232,7 @@ class Version:
         done.touch()
         print(f"  {self.ref} {database}: {time.monotonic() - started:.0f}s", flush=True)
 
-    def start(self, port: int) -> None:
+    def start(self, port: int, databases: list[str]) -> None:
         self.url = f"http://127.0.0.1:{port}"
         if _answers(self.url):
             sys.exit(f"port {port} is already in use; choose others with --port")
@@ -197,7 +241,13 @@ class Version:
             self.server = subprocess.Popen(
                 [self.python, "-m", "uvicorn", app, "--factory", "--port", str(port)],
                 cwd=self.tree,
-                env=self.env,
+                # The server only answers about databases it has a connection to.
+                env={
+                    **self.env,
+                    "CONNECTION_STRINGS": ",".join(
+                        _source_url(self.env, database) for database in databases
+                    ),
+                },
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
@@ -220,14 +270,39 @@ class Version:
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def warn_about_one_sided_settings(versions: list[Version], env: dict[str, str]) -> None:
+    """Name the settings in force that only one version's code reads.
+
+    Such a setting is part of the difference being measured.
+    """
+    for key in model_settings(env):
+        if not env[key] or key == "AUTO_ONTOLOGY_LANGUAGE":
+            continue
+        reads = [
+            subprocess.run(
+                ["git", "grep", "-q", key, version.sha, "--", "auto_ontology"], cwd=ROOT
+            ).returncode
+            == 0
+            for version in versions
+        ]
+        if reads[0] != reads[1]:
+            only = versions[reads.index(True)].ref
+            print(f"warning: only {only} reads {key}; unset it to compare the code")
 
 
 def _source_url(env: dict[str, str], database: str) -> str:
+    user, password = (
+        urllib.parse.quote(env[key], safe="")
+        for key in ("POSTGRES_USER", "POSTGRES_PASSWORD")
+    )
     return (
-        f"postgresql://{env['POSTGRES_USER']}:{env['POSTGRES_PASSWORD']}"
+        f"postgresql://{user}:{password}"
         f"@{env['POSTGRES_HOST']}:{env['POSTGRES_PORT']}/{database}"
     )
 
@@ -250,7 +325,10 @@ def ask(version: Version, questions: list[dict], run: int, args) -> dict[str, bo
 
     def one(q: dict) -> tuple[str, dict]:
         text = q["en"] if args.lang == "en" and "en" in q else q["question"]
-        answer = run_eval.ask_one(text, q["db"])
+        try:
+            answer = run_eval.ask_one(text, q["db"])
+        except (OSError, http.client.HTTPException) as exc:
+            answer = {"sql_code": None, "response": None, "error": repr(exc)}
         answer["ok"] = _score(q, answer, f"psql -d {q['db']}")
         return q["id"], answer
 
@@ -270,8 +348,8 @@ def ask(version: Version, questions: list[dict], run: int, args) -> dict[str, bo
 
 
 def _score(q: dict, answer: dict, psql: str) -> bool | None:
-    """``None`` when the request failed or the gold SQL does not run."""
-    if answer["error"]:
+    """``None`` when no answer came back or the gold SQL does not run."""
+    if answer["error"] or not (answer["sql_code"] or answer["response"]):
         return None
     gold, _ = run_eval.run_sql(q["gold_sql"], psql, read_only=True)
     if gold is None:
@@ -311,6 +389,10 @@ def main() -> None:
         "PGPASSWORD": env["POSTGRES_PASSWORD"],
     }
     env.update(pg)
+    # The servers are on this machine; a proxy would answer in their place.
+    for key in ("NO_PROXY", "no_proxy"):
+        local = ["127.0.0.1", "localhost", os.environ.get(key, "")]
+        os.environ[key] = env[key] = ",".join(filter(None, local))
     # run_eval reads these from its own environment.
     os.environ.update(pg, AUTH_SECRET=env["AUTH_SECRET"])
     os.environ.pop("AUTO_ONTOLOGY_API_TOKEN", None)
@@ -327,11 +409,16 @@ def main() -> None:
         questions = [q for q in questions if q["db"] in args.db]
     if not questions:
         sys.exit("no questions")
+    if len({q["id"] for q in questions}) < len(questions):
+        sys.exit("two questions share an id")
+    # Edited questions are asked again instead of reusing the old answers.
+    args.set_name += "." + digest([args.lang, questions])
 
     work = args.work.resolve()
     versions = [Version(ref, args.lang, work, env) for ref in (args.before, args.after)]
     if versions[0].sha == versions[1].sha:
         sys.exit("both refs are the same commit")
+    warn_about_one_sided_settings(versions, env)
     for version in versions:
         version.prepare()
     print("Building", flush=True)
@@ -345,7 +432,7 @@ def main() -> None:
     results: list[list[dict[str, bool]]] = [[], []]
     try:
         for offset, version in enumerate(versions):
-            version.start(args.port + offset)
+            version.start(args.port + offset, databases)
         # Alternate, so a slow or failing hour of the model hits both alike.
         for run in range(1, args.runs + 1):
             for side, version in zip(results, versions):
@@ -356,7 +443,7 @@ def main() -> None:
 
     result = compare(*results)
     result.update(lang=args.lang, before_ref=versions[0].sha, after_ref=versions[1].sha)
-    out = work / f"{args.set_name}.{args.lang}.{versions[0].key}-{versions[1].key}.json"
+    out = work / f"{args.set_name}.{versions[0].key}-{versions[1].key}.json"
     out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(
         f"\n{result['questions']} questions, {args.lang}\n"

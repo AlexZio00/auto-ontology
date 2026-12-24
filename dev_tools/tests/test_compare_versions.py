@@ -6,7 +6,13 @@ from __future__ import annotations
 
 import pytest
 
-from dev_tools.korean_eval.compare_versions import compare, read_env_file, sign_test
+from dev_tools.korean_eval.compare_versions import (
+    _score,
+    compare,
+    model_settings,
+    read_env_file,
+    sign_test,
+)
 
 
 def test_compare_counts_questions_whose_share_of_right_runs_changed() -> None:
@@ -41,5 +47,19 @@ def test_sign_test(gained: int, lost: int, p: float) -> None:
 
 def test_env_file_values_lose_their_quotes(tmp_path) -> None:
     path = tmp_path / ".env"
-    path.write_text("# A=1\nB='two'\n\nC=x=y\nnot a setting\n")
-    assert read_env_file(path) == {"B": "two", "C": "x=y"}
+    path.write_text(
+        "# A=1\nB='two # 2'\n\nC=x=y  # local\nnot a setting\n"
+        "D=   # unset\nexport E=a#b\n"
+    )
+    expected = {"B": "two # 2", "C": "x=y", "D": "", "E": "a#b"}
+    assert read_env_file(path) == expected
+
+
+def test_a_reply_without_an_answer_is_not_scored() -> None:
+    answer = {"error": None, "sql_code": None, "response": None}
+    assert _score({"gold_sql": "SELECT 1"}, answer, "false") is None
+
+
+def test_settings_that_shape_the_answers_name_the_store() -> None:
+    env = {"LLM_REASONING_EFFORT": "low", "EMBED_API_KEY": "secret", "HOME": "/"}
+    assert model_settings(env) == {"LLM_REASONING_EFFORT": "low"}
