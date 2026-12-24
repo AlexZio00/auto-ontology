@@ -189,10 +189,11 @@ def _warm_store(*retrievers: Any) -> None:
     a request to them costs money. Runs after the worker has said it is ready,
     so a slow store delays only a question that would have waited for it anyway.
     """
-    from auto_ontology.dal.session import store
+    from auto_ontology.dal.session import query_on_its_own, store
 
     try:
         store().query_read("SELECT 1")
+        query_on_its_own("SELECT 1")
         for retriever in retrievers:
             retriever.vdb.warm()
     except Exception:  # noqa: BLE001 — the question connects for itself

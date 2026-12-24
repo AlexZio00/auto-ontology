@@ -206,3 +206,21 @@ def test_a_read_on_its_own_can_fail_inside_a_transaction() -> None:
             "SELECT 1 FROM term WHERE name = :name", {"name": name}
         )
     assert _term_exists(name)
+
+
+def test_a_read_on_its_own_does_not_wait_for_the_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy process must not read a setting that is on as its default."""
+    monkeypatch.setenv("AUTO_ONTOLOGY_PG_POOL_SIZE", "1")
+    monkeypatch.setenv("AUTO_ONTOLOGY_PG_MAX_OVERFLOW", "0")
+    pg_session.dispose_engine()
+    try:
+        with pg_session.write_transaction(), ThreadPoolExecutor(4) as pool:
+            reads = [
+                pool.submit(pg_session.query_on_its_own, "SELECT 1 AS one")
+                for _ in range(4)
+            ]
+            assert [read.result(timeout=5) for read in reads] == [[{"one": 1}]] * 4
+    finally:
+        pg_session.dispose_engine()
