@@ -774,6 +774,42 @@ def test_the_depth_bound_is_enforced(world, monkeypatch) -> None:
     assert a.find_join_path(anchor, dest) == []
 
 
+def test_edges_are_read_once_per_shared_block(world, monkeypatch) -> None:
+    """Same routes, one read of the edges, and nothing kept after the block."""
+    for name in ("hub", "left", "right"):
+        world.table(name, pk=["id"])
+        world.column(name, "id", 1)
+    for name in ("left", "right"):
+        world.column(name, "hub_id", 2)
+    world.attribute("hub_id", owner="hub.id")
+    world.references("left.hub_id", "hub_id")
+    world.references("right.hub_id", "hub_id")
+    pairs = [
+        (world.columns["left.id"], world.columns["hub.id"]),
+        (world.columns["right.id"], world.columns["hub.id"]),
+        (world.columns["hub.id"], world.columns["left.id"]),
+    ]
+    reads: list[str] = []
+    read = a._read_table_edges
+    monkeypatch.setattr(
+        a, "_read_table_edges", lambda db: (reads.append(db), read(db))[1]
+    )
+
+    alone = [a.find_join_path(*pair) for pair in pairs]
+    assert all(alone)
+    assert len(reads) == len(pairs)
+
+    reads.clear()
+    with a.shared_join_reads():
+        assert [a.find_join_path(*pair) for pair in pairs] == alone
+        assert a.find_join_path("no-such-column", pairs[0][1]) == []
+        assert a.find_join_path("no-such-column", pairs[0][1]) == []
+    assert len(reads) == 1
+
+    a.find_join_path(*pairs[0])
+    assert len(reads) == 2
+
+
 @pytest.mark.parametrize("declared", ["billing_id", "customer_id"])
 def test_of_parallel_edges_the_better_supported_one_joins(world, declared) -> None:
     world.table("customers", pk=["id"])

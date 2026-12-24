@@ -59,6 +59,7 @@ from auto_ontology.catalog.constants import Labels
 from auto_ontology.dal.attributes import (
     fetch_attr_column_contexts,
     find_join_path,
+    shared_join_reads,
     semantic_fk_is_data_backed,
 )
 from auto_ontology.dal.candidates import expand_info
@@ -1123,7 +1124,8 @@ def retrieve(ctx: ToolContext, query: str, kinds: list[str] | None = None) -> st
             (certified if hit.get("certified") else definitions).append(entry)
     named: list[tuple[str, set[tuple[str | None, str | None]]]] = list(certified)
     named += [(new_blocks[str(t["id"])], own(t)) for t in new_tables]
-    join_routes = _join_lines(ctx, new_tables, table_ids)
+    with shared_join_reads():
+        join_routes = _join_lines(ctx, new_tables, table_ids)
     named += [(route.line, _hop_tables(route.hops)) for route in join_routes]
     sibling_warnings = (
         sibling_lines(
