@@ -17,14 +17,15 @@ from typing import Any
 
 # Line ends to ``str.splitlines()``, which some clients split a stream with,
 # though not to JSON or to server-sent events.
-_LINE_ENDS = str.maketrans(
-    {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
-)
+_LINE_ENDS = {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 
 
 def dump_json(value: Any, **options: Any) -> str:
     """``json.dumps(value, **options)`` with characters written as themselves."""
-    text = json.dumps(value, ensure_ascii=False, **options).translate(_LINE_ENDS)
+    text = json.dumps(value, ensure_ascii=False, **options)
+    # Not str.translate, which takes far longer than writing the text.
+    for character, escape in _LINE_ENDS.items():
+        text = text.replace(character, escape)
     try:
         text.encode()
     except UnicodeEncodeError:
