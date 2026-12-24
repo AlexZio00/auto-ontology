@@ -182,6 +182,23 @@ def _context() -> Any:
     return context
 
 
+def _warm_store(*retrievers: Any) -> None:
+    """Open the store connections a question uses, before there is a question.
+
+    Only Postgres: the model and embedding endpoints may be slow or down, and
+    a request to them costs money. Runs after the worker has said it is ready,
+    so a slow store delays only a question that would have waited for it anyway.
+    """
+    from auto_ontology.dal.session import store
+
+    try:
+        store().query_read("SELECT 1")
+        for retriever in retrievers:
+            retriever.vdb.warm()
+    except Exception:  # noqa: BLE001 — the question connects for itself
+        logger.warning("Could not warm the store connections", exc_info=True)
+
+
 def _worker_loop(
     in_q: "mp.Queue[tuple[str, Any]]",
     out_q: "mp.Queue[tuple[str, Any]]",
@@ -249,6 +266,7 @@ def _worker_loop(
         out_q.put((_TAG_READY, None))
     except Exception:  # noqa: BLE001
         return
+    _warm_store(data_retriever, semantic_retriever)
 
     while True:
         try:

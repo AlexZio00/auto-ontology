@@ -627,3 +627,19 @@ def test_one_worker_waits_when_a_new_one_is_a_fork_away(
     assert worker_module.warm_worker_count() == 3
     monkeypatch.setenv("CHAT_WARM_WORKERS", "none")
     assert worker_module.warm_worker_count() == 1
+
+
+def test_a_store_that_cannot_be_warmed_does_not_stop_the_worker(
+    monkeypatch: MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    """Warming only saves time: the first question connects for itself."""
+
+    def unreachable() -> Any:
+        raise ConnectionError("store unreachable")
+
+    monkeypatch.setattr("auto_ontology.dal.session.store", unreachable)
+
+    payload = _run_loop(monkeypatch, connector_batches=[["boot-connector"]])
+
+    assert payload["question"] == "q"
+    assert "Could not warm the store connections" in caplog.text

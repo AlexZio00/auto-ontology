@@ -307,3 +307,25 @@ def test_a_forked_child_can_search(probe: tuple[psycopg.Connection, str]) -> Non
         os.waitpid(pid, 0)
         pytest.fail("the forked child's search hung")
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+def test_warming_sets_the_store_up_but_never_creates_a_collection(
+    probe: tuple[psycopg.Connection, str],
+) -> None:
+    connection, _ = probe
+    collection = f"warm_{uuid.uuid4().hex[:8]}"
+    store = _store(collection)
+
+    store.warm()
+
+    assert store._store is None
+    row = connection.execute("SELECT to_regclass(%s)", (collection,)).fetchone()
+    assert row == (None,)
+
+    try:
+        store.retrieval([[0.0] * (store.vector_size or 1)])  # creates it
+        fresh = _store(collection)
+        fresh.warm()
+        assert fresh._store is not None
+    finally:
+        connection.execute(f'DROP TABLE IF EXISTS "{collection}"')
