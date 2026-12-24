@@ -61,10 +61,15 @@ class Schema:
                 str(uuid.uuid4()) for _ in range(mask.sum())
             ]
 
-            self.tables_df["full_name"] = self.tables_df.apply(
-                lambda x: f"{x.table_schema}.{x.table_name}",
-                axis=1,
-            )
+            # Column by column, not ``apply(axis=1)`` or ``iterrows``, which
+            # build a Series per row: a question's first SQL builds this map
+            # over the whole catalog.
+            self.tables_df["full_name"] = [
+                f"{schema}.{table}"
+                for schema, table in zip(
+                    self.tables_df["table_schema"], self.tables_df["table_name"]
+                )
+            ]
 
             self.id_to_node.update(
                 self.tables_df.set_index("id")["full_name"].to_dict()
@@ -84,22 +89,25 @@ class Schema:
                 str(uuid.uuid4()) for _ in range(mask.sum())
             ]
             self.columns_df["data_type"] = self.columns_df["data_type"].str.strip('"')
-            self.columns_df["full_name"] = self.columns_df.apply(
-                lambda x: f"{x.table_schema}.{x.table_name}.{x.column_name}",
-                axis=1,
-            )
+            self.columns_df["full_name"] = [
+                f"{schema}.{table}.{column}"
+                for schema, table, column in zip(
+                    self.columns_df["table_schema"],
+                    self.columns_df["table_name"],
+                    self.columns_df["column_name"],
+                )
+            ]
             self.id_to_node.update(
                 self.columns_df.set_index("id")["full_name"].to_dict()
             )
 
             # This is for improving is_column_in_table
             self.columns_map = {}
-            for _, row in self.columns_df.iterrows():
-                if row["table_name_lower"] not in self.columns_map:
-                    self.columns_map[row["table_name_lower"]] = {}
-                self.columns_map[row["table_name_lower"]][row["column_name_lower"]] = (
-                    True
-                )
+            for table, column in zip(
+                self.columns_df["table_name_lower"],
+                self.columns_df["column_name_lower"],
+            ):
+                self.columns_map.setdefault(table, {})[column] = True
 
             if is_creation_mode:  # ingestion mode
                 self.reset_tables_props()
