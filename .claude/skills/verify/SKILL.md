@@ -84,7 +84,31 @@ score with the same model before the change.
 | Search (`retrieve`, embeddings) | `uv run --no-sync python dev_tools/korean_eval/bench_retrieve.py --out before.json`, change, then `--out after.json --compare before.json`: time, embedding requests per search, and every search whose text changed |
 | Vector store filters or index | `uv run --no-sync python dev_tools/korean_eval/bench_filtered_search.py --dimensions <your model's width>`: rows returned, recall and empty searches against an exact scan on a 40,000-row catalog (`--plain-scan` is the index's default behaviour). Measure at the real width: an index setting that helps at 256 moved searches onto a table scan at 1024 |
 | Chat workers, concurrency | `ask --jobs 4` against a freshly started server: `over 2s` in the report, with `CHAT_WARM_WORKERS` at 1, 2 and 4, and with `CHAT_WORKER_START=spawn` (how workers start off Linux) |
+| Compile speed, concurrency | `local_models.py --chat-delay-ms 1000`, then time `pipeline.py compile` with `SEMANTIC_COMPILE_WORKERS` unset and at 4 and 8. Compare the names of the Terms and attributes as well as the time |
 | Memory (imports, worker start) | `dev_tools/korean_eval/server_memory.sh` on the freshly started server and again after `ask --jobs 4`: `total pss`, and a worker's `private`. Compare before and after with nothing else running: the total moves with other Python processes on the machine |
+
+## Web app
+
+For a change under `frontend/` or to a route a page waits for. Prisma owns the
+`frontend` schema, so give the web app a copy of the store and let it build its
+own tables there:
+
+```bash
+createdb -T ao_e2e ao_web
+psql -d ao_web -c 'DROP SCHEMA frontend CASCADE; CREATE SCHEMA frontend'
+# .env: POSTGRES_DATABASE=ao_web, APP_URL=http://localhost:3000,
+#   PYTHON_API_URL=http://127.0.0.1:3001, AUTO_ONTOLOGY_ADMIN_EMAIL and
+#   AUTO_ONTOLOGY_ADMIN_PASSWORD (the account made at first start)
+uv run --no-sync python -m auto_ontology.server &
+cd frontend && pnpm install --frozen-lockfile && npx prisma db push
+set -a; . ../.env; set +a
+NEXT_PUBLIC_UI_LOCALE=ko npx next build && npx next start -p 3000 &
+```
+
+Drive it with Playwright: `POST /api/auth/sign-in/email` with an `origin`
+header signs the browser context in, then open `/chat`, ask, and take a
+screenshot. To see a page while the ingestion service hangs, listen on port 3002
+and never answer.
 
 ## Unit tests without Docker
 
