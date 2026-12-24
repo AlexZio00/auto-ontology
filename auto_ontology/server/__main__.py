@@ -25,6 +25,13 @@ load_env()
 
 logger = logging.getLogger(__name__)
 
+if __name__ == "__main__":
+    # Before the imports below, which are most of what the chat workers load
+    # too: the process they are forked from then shares them with this one.
+    from auto_ontology.server.chat.worker_fork_server import fork_early
+
+    fork_early()
+
 from auto_ontology.version import get_app_version  # noqa: E402
 from auto_ontology.dal import close_store  # noqa: E402
 from auto_ontology.vdb.postgres import dispose_engine  # noqa: E402
