@@ -90,6 +90,8 @@ export const ChatView = () => {
 
 		semanticCompilationApi
 			.getCalculated()
+			// A backend older than this page has no such route.
+			.catch(() => semanticCompilationApi.getStatus())
 			.then((res) => {
 				if (!cancelled) setSemanticReady(res.calculated);
 			})
