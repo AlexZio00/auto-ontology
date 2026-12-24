@@ -26,7 +26,11 @@ from auto_ontology.server.ingestion.proxy import (
     trigger_semantic_compile,
     trigger_semantic_reset,
 )
-from auto_ontology.server.responses import SemanticStatusResponse, StatusResponse
+from auto_ontology.server.responses import (
+    SemanticCalculatedResponse,
+    SemanticStatusResponse,
+    StatusResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +66,18 @@ def reset(
     """
     trigger_semantic_reset(database_name)
     return {"status": "accepted"}
+
+
+@router.get(
+    "/semantic-compilation/calculated", response_model=SemanticCalculatedResponse
+)
+def semantic_calculated() -> dict[str, bool]:
+    """Report only whether the semantic layer has been calculated (any Term exists).
+
+    The chat page shows nothing until it knows this, so it must not wait for the
+    ingestion service, which ``/semantic-compilation/status`` asks as well.
+    """
+    return {"calculated": semantic_layer_calculated()}
 
 
 @router.get("/semantic-compilation/status", response_model=SemanticStatusResponse)

@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 # summary in ``stream_agent_response`` — without the retrieval layer having
 # to depend on the server layer.
 from auto_ontology.retrieval.text_to_sql.node_labels import NODE_LABELS, node_label
+from auto_ontology.utils.json_text import dump_json
 
 __all__ = [
     "NODE_LABELS",
@@ -85,7 +86,7 @@ def stringify_sql_response(value: Any) -> str | None:
     if isinstance(value, str):
         return value if value.strip() else None
     try:
-        return json.dumps(value)
+        return dump_json(value)
     except (TypeError, ValueError):
         return None
 

@@ -4268,6 +4268,20 @@
         "title": "SchemasPayload",
         "type": "object"
       },
+      "SemanticCalculatedResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "calculated": {
+            "title": "Calculated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calculated"
+        ],
+        "title": "SemanticCalculatedResponse",
+        "type": "object"
+      },
       "SemanticExplorationGraph": {
         "additionalProperties": true,
         "description": "Nodes and links for the semantic layer, with truncation metadata.",
@@ -10050,6 +10064,28 @@
         "summary": "Post Global Search Count",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/semantic-compilation/calculated": {
+      "get": {
+        "description": "Report only whether the semantic layer has been calculated (any Term exists).\n\nThe chat page shows nothing until it knows this, so it must not wait for the\ningestion service, which ``/semantic-compilation/status`` asks as well.",
+        "operationId": "semantic_calculated_api_semantic_compilation_calculated_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCalculatedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Semantic Calculated",
+        "tags": [
+          "semantic-compilation"
         ]
       }
     },

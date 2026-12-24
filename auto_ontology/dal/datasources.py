@@ -36,6 +36,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy import values as sa_values
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store, write_transaction
@@ -1417,37 +1418,42 @@ def fetch_table_column_names(database_name: str | None) -> list[dict[str, Any]]:
 
     Names only, so a whole catalog is cheap to compare table against table.
     """
-    query = select(
+    names = (
         s.catalog_table.c.id,
         s.catalog_table.c.name,
         s.catalog_database.c.name.label("database_name"),
         s.catalog_schema.c.name.label("schema_name"),
-        s.catalog_column.c.name.label("column_name"),
-    ).select_from(
-        _table_join().join(
-            s.catalog_column, s.catalog_column.c.table_id == s.catalog_table.c.id
+    )
+    # One row a table: a row a column spends most of its time on the way here.
+    query = (
+        select(
+            *names,
+            func.array_agg(
+                aggregate_order_by(
+                    s.catalog_column.c.name, s.catalog_column.c.ordinal_position
+                )
+            ).label("columns"),
         )
+        .select_from(
+            _table_join().join(
+                s.catalog_column, s.catalog_column.c.table_id == s.catalog_table.c.id
+            )
+        )
+        .group_by(*names)
+        .order_by(s.catalog_table.c.id)
     )
     if database_name:
         query = query.where(s.catalog_database.c.name == database_name)
-    rows = store().query_read(
-        query.order_by(s.catalog_table.c.id, s.catalog_column.c.ordinal_position)
-    )
-
-    tables: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        table = tables.setdefault(
-            str(row["id"]),
-            {
-                "id": str(row["id"]),
-                "name": row["name"] or "",
-                "schema_name": row["schema_name"] or "",
-                "database_name": row["database_name"] or "",
-                "columns": [],
-            },
-        )
-        table["columns"].append(row["column_name"])
-    return list(tables.values())
+    return [
+        {
+            "id": str(row["id"]),
+            "name": row["name"] or "",
+            "schema_name": row["schema_name"] or "",
+            "database_name": row["database_name"] or "",
+            "columns": row["columns"],
+        }
+        for row in store().query_read(query)
+    ]
 
 
 def fetch_table_context(table_id: str) -> dict[str, Any]:

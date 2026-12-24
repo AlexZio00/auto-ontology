@@ -72,7 +72,6 @@ poll interval (~100 ms), freeing the slot for any follow-up request.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
 import uuid
@@ -102,6 +101,7 @@ from auto_ontology.server.chat.conversation_dal import (
 )
 from auto_ontology.server.chat.worker import PrewarmedWorker, get_pool
 from auto_ontology.server.identity import resolve_internal_user
+from auto_ontology.utils.json_text import dump_json
 from auto_ontology.utils.llm_invoke import get_llm_client, get_non_reasoning_llm_client
 from auto_ontology.server.responses import ChatCancelResponse
 
@@ -253,7 +253,7 @@ _slot_lock = threading.Lock()
 
 
 def _sse(event: dict) -> str:
-    return f"data: {json.dumps(event)}\n\n"
+    return f"data: {dump_json(event)}\n\n"
 
 
 def _append(slot: _Slot, event: dict) -> None:

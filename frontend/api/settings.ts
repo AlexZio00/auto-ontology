@@ -70,6 +70,8 @@ export const acronymsApi = {
 export const semanticCompilationApi = {
 	get: () => json<{ enabled: boolean }>('/api/configurations/semantic-compilation'),
 
+	getCalculated: () => json<{ calculated: boolean }>('/api/semantic-compilation/calculated'),
+
 	getStatus: () =>
 		json<{
 			calculated: boolean;
