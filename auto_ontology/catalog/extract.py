@@ -107,13 +107,30 @@ def create_dataframe(connector: "SQLDatabase"):
     return tables, columns, views, queries, pks, fks
 
 
+def _described_columns(database_name: str) -> set[tuple[str, str, str]]:
+    """The columns whose stored description this ingest keeps."""
+    from auto_ontology.dal.datasources import fetch_described_columns
+
+    try:
+        return fetch_described_columns(database_name)
+    except Exception:  # noqa: BLE001 - only saves work, must not fail the ingest
+        logger.warning(
+            "Stored descriptions of %s not read — decoding every code column",
+            database_name,
+            exc_info=True,
+        )
+        return set()
+
+
 def data_for_populate_tabular(connector: "SQLDatabase") -> dict[str, Any]:
     """Build the ``data`` dict ``populate_tabular_data()`` expects."""
     tables, columns, views, queries, pks, fks = create_dataframe(connector)
     tables = normalize_tables(tables)
     columns = normalize_columns(columns)
     if is_korean():
-        columns = annotate_common_codes(connector, columns)
+        columns = annotate_common_codes(
+            connector, columns, _described_columns(connector.database_name)
+        )
     data = {
         "database_name": connector.database_name,
         "tables": tables,

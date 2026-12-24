@@ -117,7 +117,11 @@ def _normalize_label(
     return to_term_name(cleaned)
 
 
-def _display_fallback(spec: ColumnAttributeSpec) -> str:
+def display_fallback(spec: ColumnAttributeSpec) -> str:
+    """The display name of a column no model step has labelled.
+
+    In Korean mode the column's own short comment, else its physical name.
+    """
     return korean.fallback_display_name(spec) if is_korean() else spec.name
 
 
@@ -139,7 +143,7 @@ def apply_display_names_to_specs(
                 spec.display_name = attr.display_name
     for spec in specs:
         if not spec.display_name:
-            spec.display_name = spec.name
+            spec.display_name = display_fallback(spec)
 
 
 def _fallback_result(
@@ -161,7 +165,7 @@ def _fallback_result(
     attributes = [
         TermAttributeAssignment(
             source_column=spec.source_column,
-            display_name=_display_fallback(spec),
+            display_name=display_fallback(spec),
         )
         for spec in specs
     ]
@@ -222,7 +226,7 @@ def _sanitize_result(
                     source_column=source_column,
                     display_name=_normalize_label(
                         raw_attr.display_name,
-                        fallback=_display_fallback(spec),
+                        fallback=display_fallback(spec),
                         rejected=rejected,
                     ),
                 )
@@ -254,7 +258,7 @@ def _sanitize_result(
             primary.attributes.append(
                 TermAttributeAssignment(
                     source_column=spec.source_column,
-                    display_name=_display_fallback(spec),
+                    display_name=display_fallback(spec),
                 )
             )
             assigned_columns.add(spec.source_column)

@@ -25,16 +25,22 @@ almost every group). A wrong decoding is worse than none.
 
 Ingest keeps a description that is already stored, so the decoding lands on a
 column's first ingest; a catalog ingested earlier needs its data layer reset
-to pick it up.
+to pick it up. For the same reason a column that has a stored description is
+not looked up again: its decoding would be thrown away, and each lookup is a
+``SELECT DISTINCT`` over a table of the customer's database.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+from auto_ontology.utils.sql_identifiers import qualified_name, quoted_identifier
+from auto_ontology.utils.sql_limits import with_row_limit
 
 if TYPE_CHECKING:
     from auto_ontology.connectors.base import SQLDatabase
@@ -136,16 +142,6 @@ def find_code_tables(columns: pd.DataFrame) -> list[dict[str, str]]:
     return found
 
 
-def _quote(identifier: str, dialect: str) -> str:
-    if dialect in ("mysql", "mariadb"):
-        return "`" + identifier.replace("`", "``") + "`"
-    return '"' + identifier.replace('"', '""') + '"'
-
-
-def _qualified(schema: str, table: str, dialect: str) -> str:
-    return f"{_quote(schema, dialect)}.{_quote(table, dialect)}"
-
-
 def read_code_groups(
     connector: SQLDatabase, code_tables: list[dict[str, str]]
 ) -> dict[tuple[str, str], dict[str, str]]:
@@ -154,23 +150,23 @@ def read_code_groups(
     dialect = connector.dialect
     for spec in code_tables:
         sql = (
-            f"SELECT {_quote(spec['group'], dialect)} AS g, "
-            f"{_quote(spec['code'], dialect)} AS c, "
-            f"{_quote(spec['name'], dialect)} AS n "
-            f"FROM {_qualified(spec['schema'], spec['table'], dialect)} "
-            f"LIMIT {_MAX_CODE_ROWS}"
+            f"SELECT {quoted_identifier(spec['group'], dialect)} AS g, "
+            f"{quoted_identifier(spec['code'], dialect)} AS c, "
+            f"{quoted_identifier(spec['name'], dialect)} AS n "
+            f"FROM {qualified_name(spec['schema'], spec['table'], dialect=dialect)}"
         )
         try:
-            rows = connector.execute(sql)
+            rows = connector.execute(with_row_limit(sql, _MAX_CODE_ROWS, dialect))
         except Exception:  # noqa: BLE001 — decoding is best-effort
             logger.warning("공통코드: could not read %s", spec["table"], exc_info=True)
             continue
-        for row in rows.itertuples(index=False):
-            if row.g is None or row.c is None or row.n is None:
+        # By position: Oracle returns the aliases in upper case.
+        for group, code, name in rows.itertuples(index=False, name=None):
+            if group is None or code is None or name is None:
                 continue
-            groups.setdefault((spec["table"], str(row.g).strip()), {})[
-                str(row.c).strip()
-            ] = str(row.n).strip()
+            groups.setdefault((spec["table"], str(group).strip()), {})[
+                str(code).strip()
+            ] = str(name).strip()
     return groups
 
 
@@ -197,6 +193,14 @@ def choose_group(
     return None
 
 
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _key(row: pd.Series) -> tuple[str, str, str]:
+    return str(row["table_schema"]), str(row["table_name"]), str(row["column_name"])
+
+
 def _is_code_column(name: str, data_type: Any, description: Any) -> bool:
     if not any(t in str(data_type or "").lower() for t in _TEXT_TYPES):
         return False
@@ -209,18 +213,20 @@ def _is_code_column(name: str, data_type: Any, description: Any) -> bool:
 def _distinct_values(
     connector: SQLDatabase, schema: str, table: str, column: str
 ) -> set[str] | None:
+    """The column's values, or ``None`` when they are no code list."""
     dialect = connector.dialect
-    col = _quote(column, dialect)
+    col = quoted_identifier(column, dialect)
     sql = (
-        f"SELECT DISTINCT {col} AS v FROM {_qualified(schema, table, dialect)} "
-        f"WHERE {col} IS NOT NULL LIMIT {_MAX_DISTINCT + 1}"
+        f"SELECT DISTINCT {col} AS v "
+        f"FROM {qualified_name(schema, table, dialect=dialect)} "
+        f"WHERE {col} IS NOT NULL"
     )
     try:
-        frame = connector.execute(sql)
+        frame = connector.execute(with_row_limit(sql, _MAX_DISTINCT + 1, dialect))
     except Exception:  # noqa: BLE001 — decoding is best-effort
         logger.debug("공통코드: could not sample %s.%s", table, column, exc_info=True)
         return None
-    values = {str(v).strip() for v in frame["v"].tolist() if str(v).strip()}
+    values = {str(v).strip() for v in frame.iloc[:, 0].tolist() if str(v).strip()}
     return values if 0 < len(values) <= _MAX_DISTINCT else None
 
 
@@ -234,38 +240,54 @@ def describe(group: tuple[str, str], codes: dict[str, str], group_column: str) -
 
 
 def annotate_common_codes(
-    connector: SQLDatabase, columns: pd.DataFrame
+    connector: SQLDatabase,
+    columns: pd.DataFrame,
+    described: Collection[tuple[str, str, str]] = frozenset(),
 ) -> pd.DataFrame:
-    """*columns* with 공통코드 decodings appended to code columns' descriptions."""
+    """*columns* with 공통코드 decodings appended to code columns' descriptions.
+
+    *described* names the columns, as ``(schema, table, column)``, whose stored
+    description this ingest will keep; they are left as they are.
+    """
     code_tables = find_code_tables(columns)
     if not code_tables:
+        return columns
+    code_table_names = {spec["table"] for spec in code_tables}
+    wanted = [
+        position
+        for position, (_, row) in enumerate(columns.iterrows())
+        if str(row["table_name"]) not in code_table_names
+        and SEPARATOR + MARKER not in (_text(row.get("description")) or "")
+        and _is_code_column(
+            str(row["column_name"]), row.get("data_type"), _text(row.get("description"))
+        )
+        and _key(row) not in described
+    ]
+    if not wanted:
         return columns
     groups = read_code_groups(connector, code_tables)
     if not groups:
         return columns
     group_column = {spec["table"]: spec["group"] for spec in code_tables}
-    code_table_names = {spec["table"] for spec in code_tables}
 
     out = columns.copy()
     if "description" not in out.columns:
         out["description"] = pd.NA
     out["description"] = out["description"].astype("object")
     decoded = 0
-    for index, row in out.iterrows():
-        table, column = str(row["table_name"]), str(row["column_name"])
-        description = row["description"] if pd.notna(row["description"]) else None
-        if table in code_table_names or SEPARATOR + MARKER in (description or ""):
-            continue
-        if not _is_code_column(column, row.get("data_type"), description):
-            continue
-        values = _distinct_values(connector, str(row["table_schema"]), table, column)
+    description_at = out.columns.get_loc("description")
+    for position in wanted:
+        row = out.iloc[position]
+        schema, table, column = _key(row)
+        description = _text(row["description"])
+        values = _distinct_values(connector, schema, table, column)
         if values is None:
             continue
         group = choose_group(column, values, groups)
         if group is None:
             continue
         note = describe(group, groups[group], group_column[group[0]])
-        out.at[index, "description"] = (
+        out.iat[position, description_at] = (
             f"{description}{SEPARATOR}{note}" if description else note
         )
         decoded += 1

@@ -131,6 +131,20 @@ def test_self_reference_joins_the_tables_term(store) -> None:
     write.assert_called_once_with(embedder.vdb, [{"metadata": {"id": "t1"}}])
 
 
+def test_korean_mode_labels_the_column_from_its_comment(
+    store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No model step names this column, so its own comment does."""
+    monkeypatch.setenv("AUTO_ONTOLOGY_LANGUAGE", "ko")
+    columns = [{"name": "GRADE_CD", "data_type": "varchar", "description": "등급코드"}]
+    monkeypatch.setitem(_CONTEXTS, "employees", {"columns": columns, "fks": []})
+    store["unlinked"].return_value = [_unlinked("employees", "GRADE_CD")]
+
+    assert unmatched_fks.attach_unmatched_fk_columns("hr", None) == 1
+
+    assert store["merge"].call_args.kwargs["attr_name"] == "등급코드"
+
+
 def _embed_with(rows_or_error: list | Exception) -> tuple[MagicMock, MagicMock]:
     terms = [{"id": "t1", "name": "Employee"}]
     attrs = [

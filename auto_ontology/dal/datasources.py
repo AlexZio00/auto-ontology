@@ -277,6 +277,23 @@ def fetch_schemas_by_ids(
     return [dict(r) for r in store().query_read(statement)]
 
 
+def fetch_described_columns(database_name: str) -> set[tuple[str, str, str]]:
+    """``(schema, table, column)`` of every column with a description of its own."""
+    rows = store().query_read(
+        select(
+            s.catalog_schema.c.name.label("table_schema"),
+            s.catalog_table.c.name.label("table_name"),
+            s.catalog_column.c.name.label("column_name"),
+        )
+        .select_from(_catalog_join())
+        .where(
+            s.catalog_database.c.name == database_name,
+            func.btrim(s.catalog_column.c.description) != "",
+        )
+    )
+    return {(r["table_schema"], r["table_name"], r["column_name"]) for r in rows}
+
+
 # ---------------------------------------------------------------------------
 # Table
 # ---------------------------------------------------------------------------
