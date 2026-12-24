@@ -206,7 +206,9 @@ def _run_semantic_compilation(
 
         later_stage = "ColumnAttribute description"
         described_count = 0
-        if is_flag_enabled("description_generation_enabled"):
+        if is_flag_enabled("description_generation_enabled") and is_flag_enabled(
+            "attribute_description_generation_enabled"
+        ):
             logger.info("=" * 60)
             logger.info("Describing ColumnAttributes…")
             logger.info("=" * 60)
@@ -215,7 +217,8 @@ def _run_semantic_compilation(
         else:
             logger.info(
                 "Skipping ColumnAttribute descriptions — "
-                "description_generation_enabled is off"
+                "description_generation_enabled or "
+                "attribute_description_generation_enabled is off"
             )
     except Exception as later_error:
         if table_failure is not None:

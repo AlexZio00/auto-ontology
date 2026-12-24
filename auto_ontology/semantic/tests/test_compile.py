@@ -109,7 +109,10 @@ _STAGE_FLAGS = {
     "families": {"term_families_enabled"},
     "history": {"sql_attributes_from_history_enabled"},
     "bridge": {"bridge_tables_enabled"},
-    "describe": {"description_generation_enabled"},
+    "describe": {
+        "description_generation_enabled",
+        "attribute_description_generation_enabled",
+    },
 }
 
 
@@ -190,7 +193,8 @@ def test_each_flag_turns_on_only_its_own_stages(
 ) -> None:
     stages = _run_with_flags(monkeypatch, {flag})
     ran = {name for name in _STAGE_FLAGS if stages[name].called}
-    assert ran == {name for name, flags in _STAGE_FLAGS.items() if flag in flags}
+    # A stage under two flags needs both of them.
+    assert ran == {name for name, flags in _STAGE_FLAGS.items() if flags == {flag}}
 
 
 def test_the_stage_flags_are_registered() -> None:

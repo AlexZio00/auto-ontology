@@ -12,6 +12,7 @@ export const FEATURE_FLAG_DEFAULTS = {
 	distinct_value_probing_enabled: true,
 	description_sample_values_enabled: false,
 	description_generation_enabled: true,
+	attribute_description_generation_enabled: true,
 	date_time_format_detection_enabled: true,
 	pii_detection_enabled: false,
 	table_sql_attributes_enabled: false,
@@ -69,6 +70,12 @@ export const FEATURE_FLAG_DETAILS: Record<FeatureFlagKey, FeatureFlagDetails> = 
 		group: "Catalog Ingest",
 		category: "Structured - population",
 		description: "LLM writes descriptions for tables and columns.",
+	},
+	attribute_description_generation_enabled: {
+		name: "Attribute Description Generation",
+		group: "Semantic Layer",
+		category: "Structured - population",
+		description: "LLM writes a sentence for each term attribute, as the last step of a compilation. It asks the model once per 15 columns of a table, so turning it off shortens the compilation of a large database; attributes stay without a description until it is turned on again. Also needs Description Generation.",
 	},
 	date_time_format_detection_enabled: {
 		name: "Date Time Fields - Date Format",
