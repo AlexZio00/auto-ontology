@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -1594,21 +1595,68 @@ def test_resetting_one_database_leaves_another_run_alone() -> None:
     )
 
 
-def test_distinct_probe_timeouts_count_toward_the_breaker() -> None:
-    """The probe is a full column scan; silent timeouts burn the cap per column."""
-    connector = _CappedConnector()
+def test_distinct_probe_timeouts_stop_the_probes_and_not_the_samples() -> None:
+    """The probe scans a whole column; the bounded sample may be fine without it."""
+    slow = _CappedConnector(TimeoutError("cancelled"))
+    probe = partial(_distinct_values_if_low_cardinality, slow, "t", "status", 25)
     for _ in range(_MAX_CONSECUTIVE_SAMPLE_FAILURES):
-        assert (
-            _distinct_values_if_low_cardinality(
-                _CappedConnector(TimeoutError("cancelled")),
-                "`raw`.`elk_log`",
-                "status",
-                25,
-            )
-            is None
-        )
+        # A sample that succeeds in between must not clear the probe's streak.
+        _sampling_breaker.record_success(slow)
+        assert probe() is None
 
-    assert _sampling_breaker.is_open(connector)
+    assert _sampling_breaker.distinct_is_open(slow)
+    assert not _sampling_breaker.is_open(slow)
+    calls = len(slow.calls)
+    assert probe() is None
+    assert len(slow.calls) == calls
+
+    reset_sampling_breaker(slow.database_name)
+    assert not _sampling_breaker.distinct_is_open(slow)
+
+
+class _WideTable(_CappedConnector):
+    """A table of repeating text columns; the probe of a slow one times out."""
+
+    def __init__(self, *slow: str) -> None:
+        super().__init__()
+        self.slow = slow
+
+    def execute(self, sql: str, timeout_s: float | None = None) -> pd.DataFrame:
+        self.calls.append((sql, timeout_s))
+        if "DISTINCT" not in sql:
+            return pd.DataFrame({name: ["x", "x", "y"] for name in "abcdefgh"})
+        if any(f'"{name}"' in sql or f"`{name}`" in sql for name in self.slow):
+            raise TimeoutError("cancelled")
+        return pd.DataFrame({"v": ["x", "y"]})
+
+
+_WIDE_COLUMNS = [{"name": name, "data_type": "text"} for name in "abcdefgh"]
+
+
+@patch("auto_ontology.semantic.visit_enter.store_column_date_formats")
+@patch("auto_ontology.semantic.visit_enter.store_column_uniqueness")
+@patch("auto_ontology.semantic.visit_enter.store_column_sample_values")
+def test_a_quick_probe_between_slow_ones_does_not_hide_them(*_mocks) -> None:
+    wide = _WideTable("a", "c", "e", "g")
+
+    _profile(TABLE, _WIDE_COLUMNS, wide)
+
+    probes = [sql for sql, _ in wide.calls if "DISTINCT" in sql]
+    # a, b, c, d, e: the third timeout ends them.
+    assert len(probes) == 5
+    assert _sampling_breaker.distinct_is_open(wide)
+    assert not _sampling_breaker.is_open(wide)
+
+
+@patch("auto_ontology.semantic.visit_enter.store_column_date_formats")
+@patch("auto_ontology.semantic.visit_enter.store_column_uniqueness")
+@patch("auto_ontology.semantic.visit_enter.store_column_sample_values")
+def test_a_table_whose_probes_all_answer_clears_the_streak(*_mocks) -> None:
+    _profile(TABLE, _WIDE_COLUMNS, _WideTable("a", "c"))
+    _profile(TABLE, _WIDE_COLUMNS, _WideTable())
+    _profile(TABLE, _WIDE_COLUMNS, _WideTable("a", "c"))
+
+    assert not _sampling_breaker.distinct_is_open(_WideTable())
 
 
 @patch("auto_ontology.semantic.visit_enter.calculate_columns_profiling")
