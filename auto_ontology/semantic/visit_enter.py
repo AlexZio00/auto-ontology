@@ -38,6 +38,7 @@ from auto_ontology.dal.datasources import (
 from auto_ontology.dal.pii import pii_tagged_column_ids
 from auto_ontology.dal.session import write_transaction
 from auto_ontology.semantic.cancellation import is_cancelled
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.constants import SQL_ATTR_SOURCE_TABLE
 from auto_ontology.catalog.common_codes import has_code_annotation
 from auto_ontology.semantic.date_format import infer_date_format, is_date_type
@@ -84,7 +85,8 @@ _PROFILING_SAMPLE_LIMIT = 1000
 # past this is an engine that cannot get resources, and waiting out the driver's
 # own timeout (900s on Kyuubi) buys nothing.
 _PROFILING_QUERY_TIMEOUT_SECONDS = 120
-# Consecutive sample failures after which sampling is abandoned for the run.
+# Consecutive sample failures after which sampling is abandoned for the run, or
+# more where more tables run at once (``_failure_limit``).
 _MAX_CONSECUTIVE_SAMPLE_FAILURES = 3
 # Most-common values kept per column.
 _PROFILING_TOP_N = 5
@@ -215,13 +217,22 @@ def execute_capped(connector: "SQLDatabase", sql: str) -> pd.DataFrame:
     return connector.execute(sql)
 
 
+def _failure_limit() -> int:
+    """How many failures in a row open the breaker.
+
+    Not fewer than the tables compiled at once: one short outage fails the
+    queries of all of them, and that is one failure of the warehouse.
+    """
+    return max(_MAX_CONSECUTIVE_SAMPLE_FAILURES, stage_workers(1))
+
+
 class _SamplingCircuitBreaker:
     """Stop sampling a warehouse that has stopped answering sample queries.
 
     A stalled engine fails every sample the same way and costs the full timeout
     each time — 86 tables x 120s is nearly three hours spent producing no
     sample values at all, on top of which nothing downstream improves. After
-    ``_MAX_CONSECUTIVE_SAMPLE_FAILURES`` in a row the rest of the run skips
+    ``_failure_limit()`` in a row the rest of the run skips
     sampling and says so once.
 
     Only timeouts and connectivity failures count. A table that raises because
@@ -299,12 +310,13 @@ class _SamplingCircuitBreaker:
         """
         if not isinstance(error, TimeoutError) and not is_infrastructure_error(error):
             return False
+        limit = _failure_limit()
         key = self._key(connector)
         if uniqueness:
             with self._lock:
                 self._unique_failures[key] += 1
                 newly_tripped = (
-                    self._unique_failures[key] >= _MAX_CONSECUTIVE_SAMPLE_FAILURES
+                    self._unique_failures[key] >= limit
                     and key not in self._unique_tripped
                 )
                 if newly_tripped:
@@ -315,14 +327,14 @@ class _SamplingCircuitBreaker:
                     "consecutive checks timed out or could not reach the "
                     "warehouse. Uniqueness falls back to the sample.",
                     key,
-                    _MAX_CONSECUTIVE_SAMPLE_FAILURES,
+                    limit,
                 )
             return True
         if counting:
             with self._lock:
                 self._count_failures[key] += 1
                 newly_tripped = (
-                    self._count_failures[key] >= _MAX_CONSECUTIVE_SAMPLE_FAILURES
+                    self._count_failures[key] >= limit
                     and key not in self._count_tripped
                 )
                 if newly_tripped:
@@ -333,12 +345,12 @@ class _SamplingCircuitBreaker:
                     "counts timed out or could not reach the warehouse. Sampling "
                     "continues.",
                     key,
-                    _MAX_CONSECUTIVE_SAMPLE_FAILURES,
+                    limit,
                 )
             return True
         with self._lock:
             self._failures[key] += 1
-            if self._failures[key] < _MAX_CONSECUTIVE_SAMPLE_FAILURES:
+            if self._failures[key] < limit:
                 return True
             if key in self._tripped:
                 return True
@@ -348,7 +360,7 @@ class _SamplingCircuitBreaker:
             "timed out or could not reach the warehouse. Compilation continues "
             "without sample values.",
             key,
-            _MAX_CONSECUTIVE_SAMPLE_FAILURES,
+            limit,
         )
         return True
 

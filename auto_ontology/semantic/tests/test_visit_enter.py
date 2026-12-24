@@ -2729,6 +2729,21 @@ def test_counts_that_time_out_table_after_table_stop_the_counting_only(
     store_empty_marks.assert_called_with(f"t{tables - 1}", [], ["filled", "blank"])
 
 
+def test_one_outage_across_many_workers_does_not_stop_sampling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queries of tables compiled side by side all fail in one short outage."""
+    monkeypatch.setenv("SEMANTIC_COMPILE_WORKERS", "8")
+    connector = _CappedConnector()
+
+    for _ in range(7):
+        _sampling_breaker.record_failure(connector, TimeoutError("cancelled"))
+    assert not _sampling_breaker.is_open(connector)
+
+    _sampling_breaker.record_failure(connector, TimeoutError("cancelled"))
+    assert _sampling_breaker.is_open(connector)
+
+
 def test_failed_counts_never_open_the_sampling_breaker() -> None:
     """A count is an unbounded read; it must not shut off the bounded sample."""
     connector = _CountingConnector(_full_sample(blank=None))
