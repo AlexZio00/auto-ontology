@@ -8,11 +8,13 @@ from typing import Any
 
 import pandas as pd
 
+from auto_ontology.catalog import common_codes
 from auto_ontology.catalog.common_codes import (
     annotate_common_codes,
     choose_group,
     find_code_tables,
 )
+from auto_ontology.connectors.base import StatementTimeout
 
 _GROUPS = {
     ("tb_comm_cd", "WH"): {"WH01": "이천 물류센터", "WH02": "부산 물류센터"},
@@ -133,3 +135,84 @@ def test_annotation_is_idempotent() -> None:
     once = annotate_common_codes(connector, columns)
     twice = annotate_common_codes(connector, once)
     assert once.equals(twice)
+
+
+_CODE_TABLE = [
+    ("tb_comm_cd", "grp_cd", "varchar", None),
+    ("tb_comm_cd", "cd", "varchar", None),
+    ("tb_comm_cd", "cd_nm", "varchar", None),
+]
+
+
+def test_a_column_with_a_stored_description_is_not_looked_up() -> None:
+    """Ingest keeps the stored description, so a lookup would be thrown away."""
+    columns = _columns(
+        [
+            *_CODE_TABLE,
+            ("tb_stock", "wh_cd", "varchar", "창고코드"),
+            ("tb_stock", "new_wh_cd", "varchar", "새 창고코드"),
+        ]
+    )
+    connector = _Connector({"wh_cd": ["WH01"], "new_wh_cd": ["WH02"]})
+    stored = {("public", "tb_stock", "wh_cd")}
+
+    out = annotate_common_codes(connector, columns, stored).set_index("column_name")
+
+    assert out.loc["wh_cd", "description"] == "창고코드"
+    assert "공통코드 WH" in out.loc["new_wh_cd", "description"]
+    assert sum("DISTINCT" in sql for sql in connector.sql) == 1
+
+
+def test_nothing_to_look_up_reads_nothing() -> None:
+    columns = _columns([*_CODE_TABLE, ("tb_stock", "wh_cd", "varchar", "창고코드")])
+    connector = _Connector({})
+
+    annotate_common_codes(connector, columns, {("public", "tb_stock", "wh_cd")})
+
+    assert connector.sql == []
+
+
+def test_a_table_that_times_out_is_given_up_on() -> None:
+    """Its other code columns would scan the same rows; other tables go on."""
+
+    class Slow(_Connector):
+        supports_statement_timeout = True
+
+        def execute(self, sql: str, *_: Any, timeout_s: float) -> pd.DataFrame:
+            assert timeout_s == common_codes._QUERY_TIMEOUT_S
+            frame = super().execute(sql)
+            if '"tb_huge"' in sql:
+                raise StatementTimeout(timeout_s)
+            return frame
+
+    columns = _columns(
+        [
+            *_CODE_TABLE,
+            ("tb_huge", "a_wh_cd", "varchar", "창고코드"),
+            ("tb_huge", "b_wh_cd", "varchar", "창고코드"),
+            ("tb_stock", "wh_cd", "varchar", "창고코드"),
+        ]
+    )
+    connector = Slow({"wh_cd": ["WH01", "WH02"]})
+
+    out = annotate_common_codes(connector, columns).set_index("column_name")
+
+    assert sum('"tb_huge"' in sql for sql in connector.sql) == 1
+    assert out.loc["b_wh_cd", "description"] == "창고코드"
+    assert "공통코드 WH" in out.loc["wh_cd", "description"]
+
+
+def test_oracle_gets_its_own_row_limit_and_upper_case_names() -> None:
+    class Oracle(_Connector):
+        dialect = "oracle"
+
+        def execute(self, sql: str, *_: Any, **__: Any) -> pd.DataFrame:
+            assert "LIMIT" not in sql
+            assert "FETCH FIRST" in sql
+            return super().execute(sql).rename(columns=str.upper)
+
+    columns = _columns([*_CODE_TABLE, ("tb_stock", "wh_cd", "varchar", "창고코드")])
+
+    out = annotate_common_codes(Oracle({"wh_cd": ["WH01"]}), columns)
+
+    assert "공통코드 WH" in out.set_index("column_name").loc["wh_cd", "description"]

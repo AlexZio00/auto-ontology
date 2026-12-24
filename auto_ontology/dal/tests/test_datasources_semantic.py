@@ -1292,3 +1292,17 @@ def test_a_certified_flag_on_a_blank_description_certifies_nothing(
 
     assert body()["description"] == "Attribute text."
     assert body()["description_certified"] is False
+
+
+def test_described_columns_are_the_ones_with_text_of_their_own(world) -> None:
+    world.table("described")
+    world.column("described", "yes", 1, description="등급코드")
+    world.column("described", "blank", 2, description="  ")
+    world.column("described", "none", 3)
+
+    found = d.fetch_described_columns(world.prefix)
+
+    assert {key for key in found if key[1] == "described"} == {
+        ("shop", "described", "yes")
+    }
+    assert d.fetch_described_columns("no-such-database") == set()

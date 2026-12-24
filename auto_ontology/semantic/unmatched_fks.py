@@ -37,6 +37,7 @@ from auto_ontology.semantic.embed import SemanticEmbedder
 from auto_ontology.semantic.models import ColumnAttributeSpec
 from auto_ontology.semantic.term_extractor import (
     apply_display_names_to_specs,
+    display_fallback,
     extract_term,
 )
 from auto_ontology.semantic.visit_enter import (
@@ -155,7 +156,7 @@ def _attach_to_term(
             term_name=term["name"],
             table_id=table["id"],
             source_column=spec.source_column,
-            attr_name=spec.display_name or spec.name,
+            attr_name=spec.display_name or display_fallback(spec),
             datatype=spec.datatype,
         ):
             written += 1
