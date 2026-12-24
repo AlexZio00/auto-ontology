@@ -1343,6 +1343,17 @@ class PostgresVDB:
                 return [row[0] for row in cur.fetchall()]
 
     @_holds_engine
+    def warm(self) -> None:
+        """Do now what the first search would do first.
+
+        Connects, sets the store up and runs one search, whose vector and hits
+        mean nothing. A collection that does not exist yet is left alone:
+        setting up its store would create it.
+        """
+        if self.vector_size and self._table_exists():
+            self.retrieval([[1.0] * self.vector_size], top_k=1)
+
+    @_holds_engine
     def retrieval(
         self,
         queries: list,

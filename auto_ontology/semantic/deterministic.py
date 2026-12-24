@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from auto_ontology.dal.datasources import store_column_descriptions
 from auto_ontology.semantic import korean
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.semantic.date_format import is_date_type
 from auto_ontology.semantic.models import ColumnAttributeSpec, ColumnDescriptionResult
 from auto_ontology.utils.catalog_reembed import refresh_catalog_embeddings
@@ -228,7 +229,7 @@ def _generate_column_descriptions(
     if len(batches) == 1:
         return _describe_column_batch(batches[0], profiling)
 
-    max_workers = min(len(batches), _DESCRIPTION_MAX_WORKERS)
+    max_workers = min(len(batches), stage_workers(_DESCRIPTION_MAX_WORKERS))
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [
             pool.submit(_describe_column_batch, batch, profiling) for batch in batches

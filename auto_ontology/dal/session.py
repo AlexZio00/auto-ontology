@@ -61,6 +61,7 @@ IN_QUERY_BATCH = 1000
 # model reads.
 
 _engine: Engine | None = None
+_side_engine: Engine | None = None
 _active: ContextVar[StoreConn | None] = ContextVar("_active_pg_conn", default=None)
 
 
@@ -80,66 +81,91 @@ def sqlalchemy_url() -> str:
     return url
 
 
+def _build_engine(*, pool_size: int, max_overflow: int) -> Engine:
+    return create_engine(
+        sqlalchemy_url(),
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        # Recycle below any middlebox idle timeout, and check liveness
+        # before handing a connection out. Without pre_ping, a connection
+        # killed server-side surfaces as a failed query on an unrelated
+        # request rather than as a reconnect.
+        pool_recycle=1800,
+        pool_pre_ping=True,
+        # A TCP connect must not hang forever, and the case that matters is
+        # a *blackholed* database -- packets dropped with no RST -- which
+        # hangs rather than failing fast the way a refused connection does.
+        # Without a timeout every request that touches Postgres waits
+        # indefinitely and holds its worker, so the pool drains and the
+        # process stops serving requests that need no database at all.
+        #
+        # `/api/health` is the readiness probe, and it cannot report
+        # "degraded" if it never returns: it would time out, so the signal
+        # degrades from "the database is unreachable" to "the probe failed".
+        # Liveness (`/api/health/live`) touches nothing and keeps answering,
+        # which is correct -- a restart cannot fix someone else's network --
+        # but it also means nothing here self-heals, so the bound has to
+        # come from the connect itself.
+        #
+        # 3 seconds to match every other Postgres consumer in the repo
+        # (auto_ontology/server/chat/*_dal.py, auto_ontology/ingestion_service/history.py).
+        #
+        # `search_path` is pinned here, per connection, and not inherited.
+        # Every table in this metadata is unqualified, so `search_path` is
+        # the only thing deciding where a query lands, and the default is
+        # `"$user", public` -- where `"$user"` is inert only for as long as
+        # no schema shares the role's name. Create one and every unqualified
+        # statement silently retargets to it; that is not hypothetical, it
+        # is what happened when Auto Ontology's tables lived in a `auto_ontology` schema.
+        #
+        # `alembic/env.py` issues an `ALTER ROLE ... SET search_path` too,
+        # but that is not this guarantee and cannot stand in for it: it
+        # applies to whichever role runs the migration, which need not be
+        # the role the application connects as, and it deliberately swallows
+        # `insufficient_privilege` -- so on a managed database it may have
+        # done nothing at all, silently. This pin needs no privileges and
+        # covers the connections that actually serve requests.
+        #
+        # Safe to hardcode: `public` is the default anyway, and the two
+        # other schemas in the database are reached by owners that name
+        # theirs explicitly -- Prisma through `?schema=frontend` in its own
+        # URL, langchain_postgres through the `vdb` it is handed. Neither
+        # goes through this engine.
+        #
+        # JIT is off because every statement here is short. Postgres decides
+        # to compile from the planner's cost, which it guesses high for a
+        # table it holds no statistics on yet, as every small catalog's are:
+        # the data graph of 14 tables spent over 0.4 s of a 0.42 s query
+        # compiling it.
+        connect_args={
+            "connect_timeout": 3,
+            "options": "-c search_path=public -c jit=off",
+        },
+        future=True,
+    )
+
+
 def get_engine() -> Engine:
     """The process-wide engine, built on first use."""
     global _engine
     if _engine is None:
-        _engine = create_engine(
-            sqlalchemy_url(),
+        _engine = _build_engine(
             pool_size=int(os.environ.get("AUTO_ONTOLOGY_PG_POOL_SIZE", "5")),
             max_overflow=int(os.environ.get("AUTO_ONTOLOGY_PG_MAX_OVERFLOW", "5")),
-            # Recycle below any middlebox idle timeout, and check liveness
-            # before handing a connection out. Without pre_ping, a connection
-            # killed server-side surfaces as a failed query on an unrelated
-            # request rather than as a reconnect.
-            pool_recycle=1800,
-            pool_pre_ping=True,
-            # A TCP connect must not hang forever, and the case that matters is
-            # a *blackholed* database -- packets dropped with no RST -- which
-            # hangs rather than failing fast the way a refused connection does.
-            # Without a timeout every request that touches Postgres waits
-            # indefinitely and holds its worker, so the pool drains and the
-            # process stops serving requests that need no database at all.
-            #
-            # `/api/health` is the readiness probe, and it cannot report
-            # "degraded" if it never returns: it would time out, so the signal
-            # degrades from "the database is unreachable" to "the probe failed".
-            # Liveness (`/api/health/live`) touches nothing and keeps answering,
-            # which is correct -- a restart cannot fix someone else's network --
-            # but it also means nothing here self-heals, so the bound has to
-            # come from the connect itself.
-            #
-            # 3 seconds to match every other Postgres consumer in the repo
-            # (auto_ontology/server/chat/*_dal.py, auto_ontology/ingestion_service/history.py).
-            #
-            # `search_path` is pinned here, per connection, and not inherited.
-            # Every table in this metadata is unqualified, so `search_path` is
-            # the only thing deciding where a query lands, and the default is
-            # `"$user", public` -- where `"$user"` is inert only for as long as
-            # no schema shares the role's name. Create one and every unqualified
-            # statement silently retargets to it; that is not hypothetical, it
-            # is what happened when Auto Ontology's tables lived in a `auto_ontology` schema.
-            #
-            # `alembic/env.py` issues an `ALTER ROLE ... SET search_path` too,
-            # but that is not this guarantee and cannot stand in for it: it
-            # applies to whichever role runs the migration, which need not be
-            # the role the application connects as, and it deliberately swallows
-            # `insufficient_privilege` -- so on a managed database it may have
-            # done nothing at all, silently. This pin needs no privileges and
-            # covers the connections that actually serve requests.
-            #
-            # Safe to hardcode: `public` is the default anyway, and the two
-            # other schemas in the database are reached by owners that name
-            # theirs explicitly -- Prisma through `?schema=frontend` in its own
-            # URL, langchain_postgres through the `vdb` it is handed. Neither
-            # goes through this engine.
-            connect_args={
-                "connect_timeout": 3,
-                "options": "-c search_path=public",
-            },
-            future=True,
         )
     return _engine
+
+
+def _get_side_engine() -> Engine:
+    """The engine of :func:`query_on_its_own`, built on first use.
+
+    Keeps one connection open and opens another whenever that one is busy
+    (``max_overflow=-1``), so a read here never waits for a free connection.
+    """
+    global _side_engine
+    if _side_engine is None:
+        _side_engine = _build_engine(pool_size=1, max_overflow=-1)
+    return _side_engine
 
 
 def dispose_engine() -> None:
@@ -148,14 +174,16 @@ def dispose_engine() -> None:
     Called from ``auto_ontology.dal.close_store()`` on shutdown, and before handing a
     process to a child, since pooled sockets must not be shared across a fork.
     """
-    global _engine
-    if _engine is not None:
+    global _engine, _side_engine
+    engines = (_engine, _side_engine)
+    _engine = _side_engine = None
+    for engine in engines:
+        if engine is None:
+            continue
         try:
-            _engine.dispose()
+            engine.dispose()
         except Exception:
             logger.warning("dispose_engine: engine failed to dispose", exc_info=True)
-        finally:
-            _engine = None
 
 
 def _rows(result: Any) -> list[dict[str, Any]]:
@@ -218,6 +246,25 @@ def store() -> StoreConn:
     """Return the active transaction, or an autocommitting handle."""
     active = _active.get()
     return active if active is not None else StoreConn()
+
+
+def query_on_its_own(
+    statement: Any, parameters: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Run one autocommitted read outside any transaction and outside the DAL's pool.
+
+    For the best-effort settings reads, whose errors become a default. Unlike
+    :func:`store` it is never part of an open :func:`write_transaction`, so a
+    settings table that does not exist yet cannot abort the caller's writes. It
+    also never waits for the DAL's pool: with every connection there in use,
+    that wait would end in a timeout, and a setting that is on would read as off.
+    """
+    with (
+        _get_side_engine()
+        .connect()
+        .execution_options(isolation_level="AUTOCOMMIT") as connection
+    ):
+        return StoreConn(connection).query_read(statement, parameters)
 
 
 def in_write_transaction() -> bool:

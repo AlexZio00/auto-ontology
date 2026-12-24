@@ -207,6 +207,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _chat(self, body: dict) -> dict:
         _count("chat_requests")
+        if self.server.chat_delay_s:
+            time.sleep(self.server.chat_delay_s)
         reply = _completion(body, scripted_completion(body))
         if self.server.log is not None:
             message = reply["choices"][0]["message"]
@@ -261,6 +263,7 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     dimensions: int
     embed_delay_s: float
+    chat_delay_s: float
     log: str | None
 
 
@@ -274,12 +277,19 @@ def main() -> None:
         default=0.0,
         help="wait this long per embedding request, to stand for a real endpoint",
     )
+    parser.add_argument(
+        "--chat-delay-ms",
+        type=float,
+        default=0.0,
+        help="wait this long per chat request, to see what runs at once",
+    )
     parser.add_argument("--log", help="append one JSON line per chat request here")
     args = parser.parse_args()
 
     server = _Server(("127.0.0.1", args.port), _Handler)
     server.dimensions = args.dimensions
     server.embed_delay_s = args.embed_delay_ms / 1000
+    server.chat_delay_s = args.chat_delay_ms / 1000
     server.log = args.log
     print(f"local models on http://127.0.0.1:{args.port}/v1", flush=True)
     server.serve_forever()

@@ -12,7 +12,10 @@ run BFS over tables while retaining the exact join columns on every edge.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, field
 import itertools
 import logging
 import math
@@ -1395,6 +1398,97 @@ _SEMANTIC_TABLE_EDGES = (
 )
 
 
+# The edges leading out of each table: the table reached, the column pair joined
+# on, how well supported the edge is and the method that found it.
+_TableEdges = dict[str, list[tuple[str, str, str, SemanticFkRank, str | None]]]
+
+
+@dataclass
+class _JoinReads:
+    """What :func:`find_join_path` has read inside :func:`shared_join_reads`."""
+
+    edges: dict[str, _TableEdges] = field(default_factory=dict)
+    contexts: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+#: ``None`` outside :func:`shared_join_reads`, where every path search reads
+#: for itself.
+_shared_reads: ContextVar[_JoinReads | None] = ContextVar(
+    "shared_join_reads", default=None
+)
+
+
+@contextmanager
+def shared_join_reads() -> Iterator[None]:
+    """Read a database's join edges once for as long as the block runs.
+
+    :func:`find_join_path` walks every semantic edge of the database, and one
+    catalog search asks it about up to ten pairs of tables, most of them with
+    a table in common. Nothing outlives the block, so a relationship changed in
+    between is seen by the next one, and a failed read is not remembered.
+    Entering it again inside itself keeps what the outer block has read.
+    """
+    if _shared_reads.get() is not None:
+        yield
+        return
+    token = _shared_reads.set(_JoinReads())
+    try:
+        yield
+    finally:
+        _shared_reads.reset(token)
+
+
+def _table_edges(database_id: str) -> _TableEdges:
+    """Every table's join edges in *database_id*, best supported first."""
+    shared = _shared_reads.get()
+    if shared is None:
+        return _read_table_edges(database_id)
+    if database_id not in shared.edges:
+        shared.edges[database_id] = _read_table_edges(database_id)
+    return shared.edges[database_id]
+
+
+def _column_contexts(column_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """:func:`fetch_col_table_contexts`, asking only for columns not yet read."""
+    shared = _shared_reads.get()
+    if shared is None:
+        return fetch_col_table_contexts(column_ids)
+    if unread := [cid for cid in column_ids if cid not in shared.contexts]:
+        shared.contexts.update(fetch_col_table_contexts(unread))
+    return {cid: shared.contexts[cid] for cid in column_ids if cid in shared.contexts}
+
+
+def _read_table_edges(database_id: str) -> _TableEdges:
+    rows = store().query_read(
+        _SEMANTIC_TABLE_EDGES,
+        {"database_id": database_id},
+    )
+    adjacency: _TableEdges = defaultdict(list)
+    for row in rows:
+        fk_table_id = row["fk_table_id"]
+        owner_table_id = row["owner_table_id"]
+        if fk_table_id == owner_table_id:
+            continue
+        rank = semantic_fk_rank(
+            row["method"],
+            row["containment"],
+            row["vector_distance"],
+            row["join_verified"],
+        )
+        method = row["method"]
+        adjacency[fk_table_id].append(
+            (owner_table_id, row["fk_column_id"], row["owner_column_id"], rank, method)
+        )
+        if row["owner_is_key"]:
+            adjacency[owner_table_id].append(
+                (fk_table_id, row["owner_column_id"], row["fk_column_id"], rank, method)
+            )
+    for edges in adjacency.values():
+        # The method can be None beside a str, which don't compare.
+        edges.sort(key=lambda edge: edge[:4])
+    return adjacency
+
+
 def _find_table_join_hops(
     anchor_table_id: str,
     dest_table_id: str,
@@ -1430,35 +1524,7 @@ def _find_table_join_hops(
     every edge ranks alike, the first route found in id order wins, as before
     edges carried evidence.
     """
-    rows = store().query_read(
-        _SEMANTIC_TABLE_EDGES,
-        {"database_id": database_id},
-    )
-    adjacency: dict[str, list[tuple[str, str, str, SemanticFkRank, str | None]]] = (
-        defaultdict(list)
-    )
-    for row in rows:
-        fk_table_id = row["fk_table_id"]
-        owner_table_id = row["owner_table_id"]
-        if fk_table_id == owner_table_id:
-            continue
-        rank = semantic_fk_rank(
-            row["method"],
-            row["containment"],
-            row["vector_distance"],
-            row["join_verified"],
-        )
-        method = row["method"]
-        adjacency[fk_table_id].append(
-            (owner_table_id, row["fk_column_id"], row["owner_column_id"], rank, method)
-        )
-        if row["owner_is_key"]:
-            adjacency[owner_table_id].append(
-                (fk_table_id, row["owner_column_id"], row["fk_column_id"], rank, method)
-            )
-    for edges in adjacency.values():
-        # The method can be None beside a str, which don't compare.
-        edges.sort(key=lambda edge: edge[:4])
+    adjacency = _table_edges(database_id)
 
     # Layer by layer, so every shortest route to a table is weighed before the
     # next layer starts from it. A table's entry is its route's weakest edge
@@ -1723,7 +1789,7 @@ def find_join_path(anchor_col_id: str, dest_col_id: str) -> list[dict]:
     if anchor_col_id == dest_col_id:
         return []
 
-    endpoint_contexts = fetch_col_table_contexts([anchor_col_id, dest_col_id])
+    endpoint_contexts = _column_contexts([anchor_col_id, dest_col_id])
     anchor_context = endpoint_contexts.get(anchor_col_id)
     dest_context = endpoint_contexts.get(dest_col_id)
     if not anchor_context or not dest_context:
@@ -1758,7 +1824,7 @@ def find_join_path(anchor_col_id: str, dest_col_id: str) -> list[dict]:
 
     col_ids = list(dict.fromkeys(col_id for hop in hop_pairs for col_id in hop[:2]))
     names, types, padded = _join_columns(col_ids)
-    contexts = fetch_col_table_contexts(col_ids)
+    contexts = _column_contexts(col_ids)
 
     hops: list[dict] = []
     for source_id, target_id, method in hop_pairs:

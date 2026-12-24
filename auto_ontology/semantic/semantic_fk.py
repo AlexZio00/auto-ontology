@@ -67,6 +67,7 @@ from sqlglot import exp
 
 from auto_ontology.connectors import get_connectors
 from auto_ontology.connectors.base import SQLDatabase
+from auto_ontology.semantic.concurrency import stage_workers
 from auto_ontology.utils.sql_limits import with_row_limit
 from auto_ontology.dal.attributes import (
     SemanticFkEvidence,
@@ -377,7 +378,7 @@ def _resolve_semantic_fks(
             )
         return False
 
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=stage_workers(_WORKERS)) as pool:
         futures = {
             pool.submit(_resolve_one, index, col): col for index, col in llm_queue
         }

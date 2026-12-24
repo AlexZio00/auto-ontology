@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 
 from auto_ontology.dal.terms import fetch_fallback_term_names_for_database
@@ -15,6 +14,7 @@ from auto_ontology.infra.feature_flags import is_flag_enabled
 from auto_ontology.semantic.attribute_descriptions import describe_column_attributes
 from auto_ontology.semantic.bridge_tables import build_bridge_tables_sql_attributes
 from auto_ontology.semantic.cancellation import is_cancelled
+from auto_ontology.semantic.concurrency import max_inflight
 from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
 from auto_ontology.semantic.embed import build_semantic_embedder
 from auto_ontology.semantic.extension_tables import resolve_extension_tables
@@ -33,10 +33,10 @@ logger = logging.getLogger(__name__)
 # Semantic compilation runs tables in parallel and fans out again within each,
 # so its request rate is a product rather than a sum and can outrun what the
 # endpoint will serve -- previously seen as HTTP 503 ResourceExhausted. The
-# bound lives here, applied for the duration of a compilation, rather than at
-# the shared invoke call site where it also throttled callers that already
-# limit their own concurrency.
-SEMANTIC_LLM_MAX_INFLIGHT = int(os.environ.get("SEMANTIC_LLM_MAX_INFLIGHT", "6"))
+# bound lives here (see ``concurrency.max_inflight``), applied for the duration
+# of a compilation, rather than at the shared invoke call site where it also
+# throttled callers that already limit their own concurrency.
+SEMANTIC_LLM_MAX_INFLIGHT = max_inflight()
 _FALLBACK_TERM_LOG_LIMIT = 20
 
 

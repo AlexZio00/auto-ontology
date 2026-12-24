@@ -24,36 +24,16 @@ from auto_ontology.infra.feature_flags import (
 )
 
 
-class _Cursor:
+class _Store:
+    """Answers the settings query with one row, and records what was asked."""
+
     def __init__(self, row: tuple[Any, ...] | None) -> None:
         self._row = row
-        self.executed: list[tuple[str, tuple[Any, ...]]] = []
+        self.executed: list[tuple[str, dict[str, Any]]] = []
 
-    def execute(self, sql: str, params: tuple[Any, ...]) -> None:
+    def query(self, sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         self.executed.append((sql, params))
-
-    def fetchone(self) -> tuple[Any, ...] | None:
-        return self._row
-
-    def __enter__(self) -> "_Cursor":
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
-
-
-class _Connection:
-    def __init__(self, cursor: _Cursor) -> None:
-        self._cursor = cursor
-
-    def cursor(self) -> _Cursor:
-        return self._cursor
-
-    def __enter__(self) -> "_Connection":
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
+        return [] if self._row is None else [{"value": self._row[0]}]
 
 
 @pytest.fixture(autouse=True)
@@ -71,15 +51,10 @@ def _isolate_flag_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @contextmanager
 def _patched(
     monkeypatch: pytest.MonkeyPatch, row: tuple[Any, ...] | None
-) -> Iterator[_Cursor]:
-    cursor = _Cursor(row)
-    monkeypatch.setattr(
-        feature_flags, "get_postgres_connection_string", lambda: "postgres://stub"
-    )
-    monkeypatch.setattr(
-        feature_flags.psycopg, "connect", lambda *a, **k: _Connection(cursor)
-    )
-    yield cursor
+) -> Iterator[_Store]:
+    fake = _Store(row)
+    monkeypatch.setattr(feature_flags, "query_on_its_own", fake.query)
+    yield fake
 
 
 @pytest.mark.parametrize(
@@ -137,10 +112,7 @@ def test_db_error_falls_back_to_the_default(monkeypatch: pytest.MonkeyPatch) -> 
     def _boom(*args: object, **kwargs: object) -> None:
         raise RuntimeError("relation does not exist")
 
-    monkeypatch.setattr(
-        feature_flags, "get_postgres_connection_string", lambda: "postgres://stub"
-    )
-    monkeypatch.setattr(feature_flags.psycopg, "connect", _boom)
+    monkeypatch.setattr(feature_flags, "query_on_its_own", _boom)
 
     assert read_configuration_flag("k", default=True) is True
     assert read_configuration_flag("k", default=False) is False
@@ -152,7 +124,7 @@ def test_distinct_probing_uses_the_registry_default(
     with _patched(monkeypatch, None) as cursor:
         result = is_flag_enabled("distinct_value_probing_enabled")
     assert result is feature_flags.get_flag("distinct_value_probing_enabled").default
-    assert cursor.executed[0][1] == ("distinct_value_probing_enabled",)
+    assert cursor.executed[0][1] == {"key": "distinct_value_probing_enabled"}
 
 
 def test_distinct_probing_honours_an_explicit_false(
@@ -171,7 +143,7 @@ def test_pii_detection_uses_the_registry_default(
             is_flag_enabled(PII_DETECTION_ENABLED_KEY)
             is feature_flags.get_flag("pii_detection_enabled").default
         )
-    assert cursor.executed[0][1] == ("pii_detection_enabled",)
+    assert cursor.executed[0][1] == {"key": "pii_detection_enabled"}
 
 
 def test_pii_detection_honours_an_explicit_true(
@@ -204,7 +176,7 @@ def test_conversation_verify_defaults_to_disabled(
     with _patched(monkeypatch, None) as cursor:
         assert is_flag_enabled(CONVERSATION_VERIFY_ENABLED_KEY) is False
     assert feature_flags.get_flag("conversation_verify_enabled").default is False
-    assert cursor.executed[0][1] == ("conversation_verify_enabled",)
+    assert cursor.executed[0][1] == {"key": "conversation_verify_enabled"}
 
 
 def test_conversation_briefing_is_registered_and_on_by_default(
@@ -214,7 +186,7 @@ def test_conversation_briefing_is_registered_and_on_by_default(
     with _patched(monkeypatch, None) as cursor:
         assert feature_flags.is_conversation_briefing_enabled() is True
     assert feature_flags.get_flag("conversation_briefing_enabled").default is True
-    assert cursor.executed[0][1] == ("conversation_briefing_enabled",)
+    assert cursor.executed[0][1] == {"key": "conversation_briefing_enabled"}
 
 
 def test_conversation_briefing_can_be_turned_off_from_the_environment(
@@ -241,7 +213,7 @@ def test_sql_query_timeout_honours_a_stored_value(
 ) -> None:
     with _patched(monkeypatch, (stored,)) as cursor:
         assert get_sql_query_timeout_seconds() == expected
-    assert cursor.executed[0][1] == ("sql_query_timeout_seconds",)
+    assert cursor.executed[0][1] == {"key": "sql_query_timeout_seconds"}
 
 
 @pytest.mark.parametrize("stored", ["", "abc", "1.5", "0", "-5", "3601"])
@@ -355,7 +327,7 @@ def test_is_flag_enabled_stored_value_beats_the_registry_default(
 ) -> None:
     with _patched(monkeypatch, (stored,)) as cursor:
         assert is_flag_enabled(key) is (stored == "true")
-    assert cursor.executed[0][1] == (key,)
+    assert cursor.executed[0][1] == {"key": key}
 
 
 @pytest.mark.parametrize("key", ["data_profiling_enabled", "pii_detection_enabled"])
