@@ -24,6 +24,16 @@ describe('axis ticks', () => {
 		]);
 	});
 
+	it('keeps one decimal in bar values and cards', async () => {
+		vi.stubEnv('NEXT_PUBLIC_NUMBER_LOCALE', 'ko-KR');
+		vi.stubEnv('NEXT_PUBLIC_CURRENCY', 'KRW');
+		vi.resetModules();
+		const { compactNumber, formatValue } = await import('./scale');
+		expect(formatValue(27_654_321, 'currency')).toBe('₩2765.4만');
+		expect(formatValue(12_500, 'compact')).toBe('1.3만');
+		expect(compactNumber(12_500)).toBe('1.3만');
+	});
+
 	it('leaves the default display as it was', async () => {
 		vi.stubEnv('NEXT_PUBLIC_NUMBER_LOCALE', '');
 		vi.stubEnv('NEXT_PUBLIC_CURRENCY', '');
