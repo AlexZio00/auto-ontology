@@ -113,6 +113,7 @@ def test_lookalikes_fall_through(
         ("매장", "전화번호", None),
         ("tb_store", "tel_no", "전화번호"),
         ("TB_WH_MST", "ADDR", "주소"),
+        ("tb_store", "addr", "매장 주소"),
     ],
 )
 def test_a_thing_has_a_name_an_address_and_a_phone(
@@ -126,6 +127,9 @@ def test_a_thing_has_a_name_an_address_and_a_phone(
     [
         ("tb_store", "ceo_nm", None, "person_name"),
         ("tb_store", "tel_no", "대표자 전화번호", "phone_number"),
+        ("tb_store", "tel_no", "점주 연락처", "phone_number"),
+        ("tb_store", "addr", "점주 자택주소", "postal_address"),
+        ("t_shop", "tel", "점주 휴대폰", "phone_number"),
         ("매장", "담당자_연락처", None, "phone_number"),
         ("매장", "사장_연락처", "연락처", "phone_number"),
         ("tb_store", "owner_tel", "전화번호", "phone_number"),
