@@ -147,8 +147,9 @@ yet, so terms you've edited are kept.
 
 `auto_ontology/semantic/visit_enter.py` (`process_table`), three tables at a
 time. All LLM calls in compilation use the `REASONING` model, capped at
-`SEMANTIC_LLM_MAX_INFLIGHT` (6) concurrent requests. `SEMANTIC_COMPILE_WORKERS`
-replaces the number of tables, and every later stage's own number of workers.
+`SEMANTIC_LLM_MAX_INFLIGHT` (6) concurrent requests, or at `LLM_MAX_INFLIGHT`
+when that is set lower. `SEMANTIC_COMPILE_WORKERS` replaces the number of tables,
+and every later stage's own number of workers.
 
 | Step | Kind | Default | Controlled by |
 | --- | --- | --- | --- |

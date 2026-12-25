@@ -13,6 +13,23 @@ export type ParsedTable = {
 const emptyRow = (): TableRow => Object.create(null);
 
 /**
+ * Keep the digits of an integer too long for a JavaScript number, such as a
+ * snowflake ID: `JSON.parse` would round it. Older browsers don't pass `source`.
+ */
+const keepLongIntegers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+	typeof value === 'number' &&
+	!Number.isSafeInteger(value) &&
+	context?.source !== undefined &&
+	/^-?\d+$/.test(context.source)
+		? context.source
+		: value;
+
+const cellText = (cell: unknown): string => {
+	if (cell == null) return '';
+	return typeof cell === 'object' ? JSON.stringify(cell) : String(cell);
+};
+
+/**
  * Parse a JSON-stringified list of objects (the shape used when the agent
  * returns ``list[dict]`` rows) into a uniform ``ParsedTable``. Column order
  * follows the first row's key insertion order.
@@ -20,7 +37,7 @@ const emptyRow = (): TableRow => Object.create(null);
 const parseJsonTable = (text: string): ParsedTable | null => {
 	let value: unknown;
 	try {
-		value = JSON.parse(text);
+		value = /\d{16}/.test(text) ? JSON.parse(text, keepLongIntegers) : JSON.parse(text);
 	} catch {
 		return null;
 	}
@@ -42,7 +59,7 @@ const parseJsonTable = (text: string): ParsedTable | null => {
 		const out = emptyRow();
 		for (const col of columns) {
 			const cell = row[col];
-			out[col] = cell == null ? '' : String(cell);
+			out[col] = cellText(cell);
 		}
 		return out;
 	});

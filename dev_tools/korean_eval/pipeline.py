@@ -86,10 +86,12 @@ def cmd_compile() -> None:
     from auto_ontology.utils import llm_invoke
 
     _, name = _database_name()
+    # Upstream has no effort setting; compare_versions.py compiles its code too.
+    effort = getattr(llm_invoke, "_reasoning_effort", lambda: None)()
     print(
         f"compiling {name} with {llm_invoke._MODEL_NAME} "
         f"(non-reasoning {llm_invoke._NON_REASONING_MODEL_NAME}, "
-        f"effort {llm_invoke._reasoning_effort()})",
+        f"effort {effort})",
         flush=True,
     )
     deleted = delete_semantic_layer(name)

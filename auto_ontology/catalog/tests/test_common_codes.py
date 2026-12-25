@@ -184,9 +184,17 @@ def _status_description(tables: dict[str, list[tuple]], values: list[str]) -> st
 _PAID, _SHIPPED = ("ST", "10", "결제완료"), ("ST", "20", "배송중")
 
 
-def test_a_code_with_two_names_is_not_decoded() -> None:
-    """A row per language: the last one read used to win."""
-    rows = [_PAID, ("ST", "10", "Paid"), _SHIPPED]
+def test_a_code_named_in_two_languages_takes_the_korean_name() -> None:
+    """The last one read used to win."""
+    english = [("ST", "10", "Paid"), ("ST", "20", "Shipped")]
+    for rows in ([_PAID, _SHIPPED, *english], [*english, _PAID, _SHIPPED]):
+        found = _status_description({"shop_a": rows}, ["10", "20"])
+        assert "10=결제완료, 20=배송중" in found
+
+
+def test_a_code_with_two_korean_names_is_not_decoded() -> None:
+    """A row per company."""
+    rows = [_PAID, ("ST", "10", "입금완료"), ("ST", "10", "Paid"), _SHIPPED]
     assert _status_description({"shop_a": rows}, ["10", "20"]) == "주문상태"
     # A column that never holds that code keeps its decoding, without the code.
     assert _status_description({"shop_a": rows}, ["20"]) == (
@@ -206,6 +214,14 @@ def test_the_code_table_of_the_columns_own_schema_is_used() -> None:
     assert "10=결제완료, 20=배송중" in _status_description(tables, ["10", "20"])
 
 
+def test_the_columns_own_schema_does_not_decide_between_group_names() -> None:
+    groups = {
+        ("shop_a", "tb_cd", "CHNL"): {"01": "스마트스토어", "02": "쿠팡"},
+        ("common", "tb_cd", "RTN"): {"01": "단순변심", "02": "상품불량"},
+    }
+    assert choose_group("cust_gb", {"01", "02"}, groups, "shop_a") is None
+
+
 def test_a_code_table_in_another_schema_is_still_found() -> None:
     found = _status_description({"common": [_PAID, _SHIPPED]}, ["10", "20"])
     assert "10=결제완료, 20=배송중" in found
@@ -218,3 +234,54 @@ def test_a_matching_name_goes_before_the_columns_own_schema() -> None:
     }
     found = choose_group("rtn_rsn_cd", {"01", "02"}, groups, "shop_a")
     assert found == ("common", "tb_cd", "RTN_RSN")
+
+
+_CODE_TABLE = [
+    ("tb_comm_cd", "grp_cd", "varchar", None),
+    ("tb_comm_cd", "cd", "varchar", None),
+    ("tb_comm_cd", "cd_nm", "varchar", None),
+]
+
+
+def test_a_column_with_a_stored_description_is_not_looked_up() -> None:
+    """Ingest keeps the stored description, so a lookup would be thrown away."""
+    columns = _columns(
+        [
+            *_CODE_TABLE,
+            ("tb_stock", "wh_cd", "varchar", "창고코드"),
+            ("tb_stock", "new_wh_cd", "varchar", "새 창고코드"),
+        ]
+    )
+    connector = _Connector({"wh_cd": ["WH01"], "new_wh_cd": ["WH02"]})
+    stored = {("public", "tb_stock", "wh_cd")}
+
+    out = annotate_common_codes(connector, columns, stored).set_index("column_name")
+
+    assert out.loc["wh_cd", "description"] == "창고코드"
+    assert "공통코드 WH" in out.loc["new_wh_cd", "description"]
+    assert sum("DISTINCT" in sql for sql in connector.sql) == 1
+
+
+def test_nothing_to_look_up_reads_nothing() -> None:
+    columns = _columns([*_CODE_TABLE, ("tb_stock", "wh_cd", "varchar", "창고코드")])
+    connector = _Connector({})
+
+    annotate_common_codes(connector, columns, {("public", "tb_stock", "wh_cd")})
+
+    assert connector.sql == []
+
+
+def test_oracle_gets_its_own_row_limit_and_upper_case_names() -> None:
+    class Oracle(_Connector):
+        dialect = "oracle"
+
+        def execute(self, sql: str, *_: Any, **__: Any) -> pd.DataFrame:
+            assert "LIMIT" not in sql
+            assert "FETCH FIRST" in sql
+            return super().execute(sql).rename(columns=str.upper)
+
+    columns = _columns([*_CODE_TABLE, ("tb_stock", "wh_cd", "varchar", "창고코드")])
+
+    out = annotate_common_codes(Oracle({"wh_cd": ["WH01"]}), columns)
+
+    assert "공통코드 WH" in out.set_index("column_name").loc["wh_cd", "description"]

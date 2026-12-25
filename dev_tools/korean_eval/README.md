@@ -125,6 +125,10 @@ python3 -I dev_tools/korean_eval/local_models.py --port 8765 &
 | `run_eval.py ask --jobs 4` 뒤 `score` | 질문당 시간과 2초 넘게 걸린 질문 수(작업 프로세스가 새로 뜨기를 기다린 질문) |
 | `server_memory.sh` | 떠 있는 서버와 작업 프로세스가 쓰는 메모리 합계(`total pss`)와 프로세스별 단독 사용량(`private`). 리눅스 전용 |
 
+## 두 버전 비교하기
+
+`compare_versions.py <이전> <이후>`는 두 커밋을 각각 새로 수집하고 컴파일한 뒤, 같은 모델에 같은 질문을 두 번씩 물어 정답 수와 달라진 문제를 보여 줍니다. 원본을 합친 뒤에 씁니다([docs/upstream-sync.md](../../docs/upstream-sync.md)).
+
 ## 어려운 시험지
 
 실제 회사 DB는 컬럼 설명이 없는 경우가 많습니다. `korean_bare`는 같은 데이터에서 설명을 모두 지우고 테이블 4개를 `tb_banpum`, `tb_jikwon` 같은 로마자 이름으로 바꾼 DB입니다. 질문 53개(`questions_hard.py`)에는 줄임말, 오타, 구어체 금액, 이어 묻기, 데이터에 없는 것을 묻는 질문이 들어 있습니다.

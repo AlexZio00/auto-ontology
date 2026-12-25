@@ -2,8 +2,8 @@
 
 """What a chat worker imports, loaded once in the process workers are forked from.
 
-Named in ``set_forkserver_preload`` (see ``worker._context``) and imported
-nowhere else: importing it loads nearly the whole agent.
+Named in ``set_forkserver_preload`` (see ``worker._context``) and imported by
+``worker_fork_server``, nowhere else: importing it loads nearly the whole agent.
 
 Only imports, and only of modules that build nothing when imported. A
 connection, a thread or a client made here would be copied into every worker
